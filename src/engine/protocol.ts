@@ -1,0 +1,7 @@
+import type { Art, Doc } from '../doc/types';
+import type { Bounds } from '../geo/paths';
+import type { Counts, PenPlot } from './plot';
+
+export type Request = { type: 'art'; id: string; art: Art } | { type: 'draw'; job: number; doc: Doc } | { type: 'stop'; job: number };
+export interface Drawing { plot: PenPlot[]; counts: Counts; errors: Record<string, string>; bounds: Record<string, Bounds>; ms: number }
+export type Response = { type: 'drawn'; job: number; drawing: Drawing } | { type: 'stopped'; job: number } | { type: 'failed'; job: number; message: string };

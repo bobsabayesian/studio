@@ -1,0 +1,28 @@
+import type { Tool } from './contract';
+import { circlePacking } from './generators/circles';
+import { flowField } from './generators/flowfield';
+import { moireCurtain } from './generators/moire';
+import { spirograph } from './generators/spirograph';
+import { truchet } from './generators/truchet';
+import { orbitalWeave } from './generators/weave';
+import { fill, lineModifier } from './modifiers/lines';
+import { linear, mirror, radial } from './modifiers/repeat';
+import { shatter } from './modifiers/shatter';
+import { lens, polarWrap } from './modifiers/warp';
+
+/** Every tool, once. The menus, the search and the settings panels are all made from this list. */
+export const TOOLS: readonly Tool[] = [
+  spirograph, orbitalWeave, flowField, moireCurtain, truchet, circlePacking,
+  linear, radial, mirror, lineModifier, fill, lens, polarWrap, shatter,
+];
+const byId = new Map(TOOLS.map((t) => [t.id, t]));
+export const toolById = (id: string): Tool | undefined => byId.get(id);
+
+/** Tools whose name, description or keywords hold every word typed; names first. */
+export function searchTools(query: string): Tool[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (t: Tool) => `${t.name} ${t.category} ${t.description} ${t.keywords ?? ''}`.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  const plain = words.map((w) => w.normalize('NFD').replace(/\p{M}/gu, ''));
+  const named = (t: Tool) => (plain.length && t.name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').startsWith(plain[0]!) ? 0 : 1);
+  return TOOLS.filter((t) => plain.every((w) => text(t).includes(w))).sort((a, b) => named(a) - named(b));
+}
