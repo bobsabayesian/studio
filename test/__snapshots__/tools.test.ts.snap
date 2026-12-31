@@ -1,0 +1,29 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`every tool > circle-packing draws what it always has 1`] = `"1:wf1bkk6xul"`;
+
+exports[`every tool > fill draws what it always has 1`] = `"1:1jbd4swala4"`;
+
+exports[`every tool > flow-field draws what it always has 1`] = `"1:24ydh293xw7"`;
+
+exports[`every tool > lens draws what it always has 1`] = `"1:1f0keasl26u"`;
+
+exports[`every tool > line-modifier draws what it always has 1`] = `"1:eq2uqkxgl3"`;
+
+exports[`every tool > linear draws what it always has 1`] = `"1:1ra8h9hfppt"`;
+
+exports[`every tool > mirror draws what it always has 1`] = `"1:o561dha5fq"`;
+
+exports[`every tool > moire-curtain draws what it always has 1`] = `"1:1avz4n8ozc8"`;
+
+exports[`every tool > orbital-weave draws what it always has 1`] = `"1:yj3lwwof09"`;
+
+exports[`every tool > polar-wrap draws what it always has 1`] = `"1:2ef1c25llsp"`;
+
+exports[`every tool > radial draws what it always has 1`] = `"1:wyacvu4vwt"`;
+
+exports[`every tool > shatter draws what it always has 1`] = `"1:x2cpc4803k"`;
+
+exports[`every tool > spirograph draws what it always has 1`] = `"1:pbpr8gxrg5"`;
+
+exports[`every tool > truchet draws what it always has 1`] = `"1:266baktd4qt"`;

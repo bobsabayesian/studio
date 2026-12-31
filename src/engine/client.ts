@@ -1,0 +1,77 @@
+import type { Arts, Doc } from '../doc/types';
+import { Core } from './core';
+import type { Drawing, Request, Response } from './protocol';
+
+/** A drawing under way this long is asked to stop between layers when a newer one is wanted. */
+const PATIENCE_MS = 500;
+/** One stuck inside a single layer this long is ended, and the worker started again. */
+const RESTART_MS = 3000;
+
+export interface Port { post(q: Request): void; end(): void }
+export type MakePort = (onReply: (r: Response) => void) => Port;
+export const workerPort: MakePort = (onReply) => {
+  if (typeof Worker === 'undefined') { const c = new Core((r) => onReply(r)); return { post: (q) => c.handle(q), end: () => {} }; }
+  const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  w.onmessage = (e: MessageEvent<Response>) => onReply(e.data);
+  return { post: (q) => w.postMessage(q), end: () => { w.onmessage = null; w.terminate(); } };
+};
+
+interface Hooks { drawn(d: Drawing, doc: Doc): void; failed(message: string): void; busy(on: boolean): void }
+
+/** The page's side of drawing. One drawing at a time; while it runs, only the newest request waits. */
+export class Engine {
+  private port: Port;
+  private job = 0;
+  private running: { job: number; doc: Doc; timers: ReturnType<typeof setTimeout>[] } | null = null;
+  private next: Doc | null = null;
+  private arts: Arts = {};
+  private waiting: (() => void)[] = [];
+  restarts = 0;
+
+  constructor(private hooks: Hooks, private make: MakePort = workerPort) { this.port = this.start(); }
+
+  private start(): Port { return this.make((r) => this.answer(r)); }
+
+  addArt(arts: Arts) {
+    for (const [id, art] of Object.entries(arts)) if (!this.arts[id]) { this.arts[id] = art; this.port.post({ type: 'art', id, art }); }
+  }
+  draw(doc: Doc) {
+    if (!this.running) { this.begin(doc); return; }
+    const first = !this.next;
+    this.next = doc;
+    if (!first) return;
+    const { job, timers } = this.running;
+    timers.push(setTimeout(() => this.port.post({ type: 'stop', job }), PATIENCE_MS), setTimeout(() => this.restart(), RESTART_MS));
+  }
+  /** Give up on what is being drawn now (the last drawing stays on the page). */
+  cancel() { if (this.running) { this.next = null; this.restart(); } }
+  /** Resolves when nothing is being drawn. */
+  settled(): Promise<void> { return this.running ? new Promise((r) => this.waiting.push(r)) : Promise.resolve(); }
+
+  private begin(doc: Doc) {
+    this.running = { job: ++this.job, doc, timers: [] };
+    this.next = null;
+    this.hooks.busy(true);
+    this.port.post({ type: 'draw', job: this.job, doc });
+  }
+  private restart() {
+    this.port.end();
+    this.restarts++;
+    this.port = this.start();
+    for (const [id, art] of Object.entries(this.arts)) this.port.post({ type: 'art', id, art });
+    this.finish();
+  }
+  private finish() {
+    for (const t of this.running?.timers ?? []) clearTimeout(t);
+    this.running = null;
+    if (this.next) { this.begin(this.next); return; }
+    this.hooks.busy(false);
+    for (const w of this.waiting.splice(0)) w();
+  }
+  private answer(r: Response) {
+    if (r.job !== this.running?.job) return;
+    if (r.type === 'drawn') this.hooks.drawn(r.drawing, this.running.doc);
+    else if (r.type === 'failed') this.hooks.failed(r.message);
+    this.finish();
+  }
+}
