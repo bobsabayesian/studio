@@ -1,52 +1,29 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { XY } from '../geo/paths';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
+import { doubleClick, drawingLayer, pointerCancel, pointerDown, pointerMove, pointerUp, type Point } from './drawing';
+import { DrawOverlay } from './DrawOverlay';
 import { Icon } from './Icon';
+import { parts } from './keys';
 import { paint, toPaths } from './paint';
+import { Grid, Rulers } from './Rulers';
 import { addPoint, changeLayer, engine, seal, setParam, useDoc, usePage, useSelected, useStudio } from './store';
-
-interface View { zoom: number; x: number; y: number }
-const PAD = 36;
+import { Toolbar } from './Toolbar';
+import { useView, type View } from './view';
 
 export function Canvas() {
   const page = usePage(), doc = useDoc(), drawing = useStudio((s) => s.drawing), drawn = useStudio((s) => s.drawnDoc);
   const desk = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 }), [view, setView] = useState<View | null>(null); // null: fitted to the window
-  const { widthMm: W, heightMm: H } = page;
-
-  useLayoutEffect(() => {
-    const el = desk.current!, look = () => setSize({ w: el.clientWidth, h: el.clientHeight }), o = new ResizeObserver(look);
-    look(); o.observe(el);
-    return () => o.disconnect();
+  const { widthMm: W, heightMm: H } = page, { size, view: v, fitted: fit, setView, zoomBy, fit: fitPage } = useView(desk, W, H), tool = useStudio((q) => q.tool);
+  useEffect(() => { parts.fit = fitPage; parts.zoom = (k) => zoomBy(k); }, [fitPage, zoomBy]);
+  // the view can be moved with any tool while the space bar is held
+  const [space, setSpace] = useState(false);
+  useEffect(() => {
+    const look = (e: KeyboardEvent) => { if (e.key === ' ' && !(e.target as HTMLElement).closest?.('input, textarea, select, button, summary, dialog')) setSpace(e.type === 'keydown'); }, off = () => setSpace(false);
+    addEventListener('keydown', look); addEventListener('keyup', look); addEventListener('blur', off);
+    return () => { removeEventListener('keydown', look); removeEventListener('keyup', look); removeEventListener('blur', off); };
   }, []);
-  const fit = useMemo((): View => { const zoom = Math.max(0.05, Math.min((size.w - 2 * PAD) / W, (size.h - 2 * PAD) / H)); return { zoom, x: (size.w - W * zoom) / 2, y: (size.h - H * zoom) / 2 }; }, [size, W, H]);
-  const v = view ?? fit;
-  const zoomBy = useCallback((k: number, at?: XY) => setView((old) => {
-    const o = old ?? fit, zoom = Math.min(60, Math.max(fit.zoom / 4, o.zoom * k)), [px, py] = at ?? [size.w / 2, size.h / 2], r = zoom / o.zoom;
-    return { zoom, x: px - (px - o.x) * r, y: py - (py - o.y) * r };
-  }), [fit, size]);
-
-  // the wheel zooms about the pointer (or scrolls sideways and down on a trackpad); it must not scroll the page
-  useEffect(() => {
-    const el = desk.current!;
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const r = el.getBoundingClientRect(), line = e.deltaMode === 1 ? 16 : 1;
-      if (e.ctrlKey || e.metaKey || (e.deltaX === 0 && Math.abs(e.deltaY) * line >= 50)) zoomBy(Math.exp(-Math.max(-120, Math.min(120, e.deltaY * line)) * (e.ctrlKey ? 0.008 : 0.0025)), [e.clientX - r.left, e.clientY - r.top]);
-      else setView((o) => { const b = o ?? fit; return { ...b, x: b.x - e.deltaX * line, y: b.y - e.deltaY * line }; });
-    };
-    el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  }, [zoomBy, fit]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input, select, textarea, dialog')) return;
-      if (e.key === 'f' || e.key === 'F') setView(null); else if (e.key === '+' || e.key === '=') zoomBy(1.25); else if (e.key === '-') zoomBy(0.8);
-    };
-    addEventListener('keydown', key);
-    return () => removeEventListener('keydown', key);
-  }, [zoomBy]);
 
   const paths = useMemo(() => toPaths(drawing?.plot ?? []), [drawing]);
   useLayoutEffect(() => {
@@ -72,17 +49,29 @@ export function Canvas() {
   // two fingers zoom and move
   const touches = useRef(new Map<number, XY>());
   const m = page.marginMm;
+  /** a drawing tool has hold of this pointer */
+  const held = useRef<number | null>(null);
+  const point = (e: { clientX: number; clientY: number; shiftKey: boolean; altKey: boolean }, touch = false): Point => { const r = desk.current!.getBoundingClientRect(); return { at: [(e.clientX - r.left - v.x) / v.zoom, (e.clientY - r.top - v.y) / v.zoom], px: 1 / v.zoom, shift: e.shiftKey, alt: e.altKey, touch }; };
+  const draws = tool !== 'hand' && !space;
   return (
-    <div className={adding ? 'desk adding' : 'desk'} ref={desk} aria-label="Drawing" role="region"
+    <div className={['desk', adding && 'adding', draws && `draws ${tool}`].filter(Boolean).join(' ')} ref={desk} aria-label="Drawing" role="region"
       onPointerDown={(e) => {
         if (e.button > 1) return;
         (document.activeElement as HTMLElement | null)?.blur?.();
         e.currentTarget.setPointerCapture(e.pointerId);
         touches.current.set(e.pointerId, [e.clientX, e.clientY]);
+        if (draws && e.button === 0 && touches.current.size === 1) {
+          held.current = e.pointerId;
+          pointerDown(point(e, e.pointerType === 'touch'));
+          return;
+        }
+        if (held.current !== null) { held.current = null; pointerCancel(); }
         drag.current = { x: e.clientX, y: e.clientY, from: v, still: true };
       }}
+      onDoubleClick={(e) => { if (draws) doubleClick(point(e)); }}
       onPointerMove={(e) => {
         const t = touches.current, was = t.get(e.pointerId);
+        if (draws && (held.current === e.pointerId || (!was && e.pointerType !== 'touch'))) { pointerMove(point(e, e.pointerType === 'touch')); if (was) t.set(e.pointerId, [e.clientX, e.clientY]); return; }
         if (!was) return;
         if (t.size === 2) {
           const other = [...t].find(([id]) => id !== e.pointerId)![1], r = desk.current!.getBoundingClientRect();
@@ -92,23 +81,28 @@ export function Canvas() {
         t.set(e.pointerId, [e.clientX, e.clientY]);
       }}
       onPointerUp={(e) => {
+        if (held.current === e.pointerId) { held.current = null; touches.current.delete(e.pointerId); pointerUp(point(e, e.pointerType === 'touch')); return; }
         const click = drag.current?.still && touches.current.size === 1;
         touches.current.delete(e.pointerId); drag.current = null;
         if (!click || !adding) return;
         const r = desk.current!.getBoundingClientRect(), mm = (n: number) => Math.round(n * 100) / 100;
         addPoint(adding.layer, adding.name, [mm((e.clientX - r.left - v.x) / v.zoom - W / 2), mm((e.clientY - r.top - v.y) / v.zoom - H / 2)]);
-      }} onPointerCancel={(e) => { touches.current.delete(e.pointerId); drag.current = null; }}>
+      }} onPointerCancel={(e) => { touches.current.delete(e.pointerId); drag.current = null; if (held.current === e.pointerId) { held.current = null; pointerCancel(); } }} onPointerLeave={() => { if (useStudio.getState().hover) useStudio.setState({ hover: null, mark: null }); }}>
       <div className="sheet" style={{ left: v.x, top: v.y, width: W * v.zoom, height: H * v.zoom, background: page.paper }} />
       <canvas ref={canvas} style={{ width: size.w, height: size.h }} />
       <svg className="overlay" width={size.w} height={size.h} aria-hidden="true">
         {m > 0 && <rect className="margin" x={v.x + m * v.zoom} y={v.y + m * v.zoom} width={Math.max(0, W - 2 * m) * v.zoom} height={Math.max(0, H - 2 * m) * v.zoom} />}
-        <Handles view={v} />
+        <Grid view={v} W={W} H={H} />
+        {(tool === 'hand' || (tool === 'select' && !drawingLayer())) && <Handles view={v} />}
+        <DrawOverlay view={v} size={size} />
       </svg>
+      <Rulers view={v} size={size} W={W} H={H} />
+      <Toolbar />
       <div className="zoom" onPointerDown={(e) => e.stopPropagation()}>
         <button className="plain" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><Icon name="minus" size={16} /></button>
         <output>{Math.round((v.zoom / fit.zoom) * 100)}%</output>
         <button className="plain" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><Icon name="plus" size={16} /></button>
-        <button className="plain" aria-label="Fit the page" title="Fit the page ( F )" onClick={() => setView(null)}><Icon name="fit" size={16} /></button>
+        <button className="plain" aria-label="Fit the page" title="Fit the page ( F )" onClick={fitPage}><Icon name="fit" size={16} /></button>
       </div>
       <Working />
     </div>
@@ -127,7 +121,7 @@ function Handles({ view: v }: { view: View }) {
   const spot = useStudio((s) => s.spot), layer = useSelected(), page = usePage(), pens = useDoc().pens, box = useStudio((s) => (layer ? s.drawing?.bounds[layer.id] : undefined));
   if (!layer || layer.kind === 'folder' || layer.hidden) return null;
   const c: XY = [page.widthMm / 2, page.heightMm / 2], at = ([x, y]: XY): XY => [v.x + (c[0] + x) * v.zoom, v.y + (c[1] + y) * v.zoom];
-  const tool = layer.kind === 'art' ? undefined : toolById(layer.tool), values = tool && layer.kind !== 'art' ? cleanValues(tool.params, layer.params, pens) : undefined;
+  const tool = 'tool' in layer ? toolById(layer.tool) : undefined, values = tool && 'params' in layer ? cleanValues(tool.params, layer.params, pens) : undefined;
   const guide = values && tool?.guide?.(values), far = (page.widthMm + page.heightMm) * v.zoom;
   return (
     <g>

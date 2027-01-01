@@ -1,3 +1,4 @@
+import { cleanShapes, type Shape } from '../draw/shapes';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
 
@@ -11,7 +12,9 @@ export interface ModifierLayer extends LayerBase { kind: 'modifier'; tool: strin
 export type ArtFill = 'outline' | 'hatch' | 'both' | 'skip';
 export interface ArtLayer extends LayerBase { kind: 'art'; artId: string; place: Placement; /** which pen draws each colour of the file; '' leaves it out */ pens: Record<string, string>; fill: ArtFill; hatchMm: number; hatchDeg: number }
 export interface FolderLayer extends LayerBase { kind: 'folder'; children: Layer[] }
-export type Layer = GeneratorLayer | ModifierLayer | ArtLayer | FolderLayer;
+/** Shapes drawn by hand, in mm from the middle of the page. */
+export interface DrawingLayer extends LayerBase { kind: 'drawing'; shapes: Shape[]; place: Placement }
+export type Layer = DrawingLayer | GeneratorLayer | ModifierLayer | ArtLayer | FolderLayer;
 
 export interface Page { id: string; widthMm: number; heightMm: number; marginMm: number; paper: string; cropToMargins: boolean; /** bottom first */ layers: Layer[] }
 /** The project. Several pages are allowed for from the start; the editor shows the first. */
@@ -71,6 +74,7 @@ export function cleanDoc(raw: unknown): { doc: Doc; lost: string[] } | null {
     if (!isObj(l) || ++count > MAX_LAYERS || depth > 8) return [];
     const base = { id: idOf(l.id), name: textOr(l.name, 'Layer'), ...(l.hidden === true ? { hidden: true } : {}), ...(l.locked === true ? { locked: true } : {}) };
     if (l.kind === 'folder') return [{ ...base, kind: 'folder', children: layers(l.children, depth + 1) }];
+    if (l.kind === 'drawing') return [{ ...base, kind: 'drawing', shapes: cleanShapes(l.shapes, pens.map((p) => p.id), idOf), place: place(l.place) }];
     if (l.kind === 'art') {
       if (typeof l.artId !== 'string' || !ART_ID.test(l.artId)) { lost.push(base.name); return []; }
       const map = isObj(l.pens) ? Object.entries(l.pens).slice(0, 200).filter((e): e is [string, string] => typeof e[1] === 'string' && (e[1] === '' || pens.some((p) => p.id === e[1]))) : [];

@@ -1,22 +1,25 @@
 import { useEffect, useState } from 'react';
-import { MAX_PAGE_MM, MIN_PAGE_MM, newId, PAPERS, type ArtLayer, type Doc, type GeneratorLayer, type Layer, type Pen, type Placement } from '../doc/types';
+import { MAX_PAGE_MM, MIN_PAGE_MM, newId, PAPERS, type ArtLayer, type Doc, type DrawingLayer, type GeneratorLayer, type Layer, type Pen, type Placement } from '../doc/types';
 import { COMMON_PENS, fetchStorePens, LOGIN, widthsOf, type StoreAnswer } from '../project/pens';
 import { mapParams } from '../doc/tree';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
+import { DrawingPanel, NibSettings } from './DrawingPanel';
 import { NumberField, PairField, ParamField, PenSelect, Row } from './Fields';
 import { Icon } from './Icon';
 import { change, changeLayer, changePage, setParam, setUnits, useDoc, usePage, useSelected, useStudio } from './store';
 
 export function Inspector() {
   const layer = useSelected(), doc = useDoc(), error = useStudio((s) => (layer ? s.drawing?.errors[layer.id] : undefined));
-  if (!layer) return <section className="panel inspector" aria-label="Page and pens"><PageSettings /><Pens /></section>;
+  if (!layer) return <section className="panel inspector" aria-label="Page and pens"><NibSettings /><PageSettings /><Pens /></section>;
   const tool = layer.kind === 'generator' || layer.kind === 'modifier' ? toolById(layer.tool) : undefined;
   return (
     <section className="panel inspector" aria-label={`${layer.name} settings`} key={layer.id}>
       <header><h2>{layer.name}</h2></header>
       {tool && <p className="about">{tool.description}</p>}
       {error && <p className="error" role="alert">{error}</p>}
+      <NibSettings />
+      {layer.kind === 'drawing' && <DrawingPanel layer={layer} />}
       {layer.kind === 'folder' && <p className="about">Modifiers inside a folder change only what is in it. A modifier above it treats the folder as one layer.</p>}
       {layer.kind === 'modifier' && (
         <div className="segments" role="group" aria-label="What it changes">
@@ -33,7 +36,7 @@ export function Inspector() {
         );
       })()}
       {layer.kind === 'art' && <ArtSettings layer={layer} />}
-      {(layer.kind === 'generator' || layer.kind === 'art') && <PlaceSettings layer={layer} />}
+      {(layer.kind === 'generator' || layer.kind === 'art' || layer.kind === 'drawing') && <PlaceSettings layer={layer} />}
     </section>
   );
 }
@@ -42,10 +45,10 @@ function SeedField({ value, onChange }: { value: number; onChange: (v: number) =
   return <><input className="seed" inputMode="numeric" aria-label="Seed" value={value} onChange={(e) => { const n = Number(e.target.value.replace(/\D/g, '').slice(0, 9)); onChange(n); }} /><button onClick={() => onChange(1 + Math.floor(Math.random() * 9999))} title="Another version"><Icon name="dice" size={16} />New</button></>;
 }
 
-function PlaceSettings({ layer }: { layer: GeneratorLayer | ArtLayer }) {
-  const p = layer.place, put = (v: Partial<Placement>, key: string) => changeLayer<GeneratorLayer | ArtLayer>(layer.id, (l) => ({ ...l, place: { ...l.place, ...v } }), key);
+function PlaceSettings({ layer }: { layer: GeneratorLayer | ArtLayer | DrawingLayer }) {
+  const p = layer.place, put = (v: Partial<Placement>, key: string) => changeLayer<typeof layer>(layer.id, (l) => ({ ...l, place: { ...l.place, ...v } }), key);
   return (
-    <div className="group"><h3>Place</h3>
+    <div className="group"><h3>{layer.kind === 'drawing' ? 'Place of the whole layer' : 'Place'}</h3>
       <PairField label="Position" value={[p.x, p.y]} onChange={([x, y]) => put({ x, y }, 'xy')} />
       <NumberField p={{ label: 'Turn', min: -180, max: 180, step: 1, unit: '°' }} value={p.turn} onChange={(turn) => put({ turn }, 'turn')} />
       <NumberField p={{ label: 'Scale', min: 5, max: 1000, step: 1, unit: '%' }} value={+(p.scale * 100).toFixed(2)} onChange={(v) => put({ scale: v / 100 }, 'scale')} />
@@ -137,6 +140,6 @@ function Pens() {
 export function removePen(d: Doc, id: string): Doc {
   const pens = d.pens.filter((p) => p.id !== id), to = pens[0]!.id;
   const swap = (v: Record<string, unknown>) => Object.fromEntries(Object.entries(v).map(([k, q]) => [k, q === id ? to : q]));
-  const fix = (l: Layer): Layer => (l.kind === 'folder' ? { ...l, children: l.children.map(fix) } : l.kind === 'art' ? { ...l, pens: swap(l.pens) as Record<string, string> } : mapParams(l, (v, q) => (q.type === 'pen' && v === id ? to : v)));
+  const fix = (l: Layer): Layer => (l.kind === 'folder' ? { ...l, children: l.children.map(fix) } : l.kind === 'drawing' ? { ...l, shapes: l.shapes.map((s) => (s.pen === id ? { ...s, pen: to } : s)) } : l.kind === 'art' ? { ...l, pens: swap(l.pens) as Record<string, string> } : mapParams(l, (v, q) => (q.type === 'pen' && v === id ? to : v)));
   return { ...d, pens, pages: d.pages.map((p) => ({ ...p, layers: p.layers.map(fix) })) };
 }

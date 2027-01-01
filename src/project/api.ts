@@ -20,7 +20,7 @@ const JSON_TYPE = { 'content-type': 'application/json' };
 /** The stored files a project needs: imported artwork, and pictures among tools' settings. */
 export const artIds = (doc: Doc): string[] => [...new Set(doc.pages.flatMap((p) => allLayers(p.layers)).flatMap((l) => {
   if (l.kind === 'art') return [l.artId];
-  if (l.kind === 'folder') return [];
+  if (l.kind === 'folder' || l.kind === 'drawing') return [];
   return Object.entries(toolById(l.tool)?.params ?? {}).flatMap(([k, p]) => { const id = p.type === 'image' ? (l.params[k] as ImageRef | undefined)?.artId : undefined; return id ? [id] : []; });
 }))];
 export const listSaved = async (ws: string, f: Fetch = fetch): Promise<Listed[]> => ((await (await ask(f, ws)).json()) as { projects: Listed[] }).projects;

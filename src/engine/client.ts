@@ -1,4 +1,5 @@
 import type { Arts, Doc } from '../doc/types';
+import type { XY } from '../geo/paths';
 import { Core } from './core';
 import type { Drawing, Request, Response } from './protocol';
 
@@ -26,6 +27,8 @@ export class Engine {
   private next: Doc | null = null;
   private arts: Arts = {};
   private waiting: (() => void)[] = [];
+  private asked = new Map<number, (id: string | null) => void>();
+  private asks = 0;
   restarts = 0;
 
   constructor(private hooks: Hooks, private make: MakePort = workerPort) { this.port = this.start(); }
@@ -45,6 +48,8 @@ export class Engine {
   }
   /** Give up on what is being drawn now (the last drawing stays on the page). */
   cancel() { if (this.running) { this.next = null; this.restart(); } }
+  /** The layer whose line is nearest to a place on the page, if one is within `reach` mm. */
+  pick(at: XY, reach: number): Promise<string | null> { return new Promise((r) => { this.asked.set(++this.asks, r); this.port.post({ type: 'pick', ask: this.asks, at, reach }); }); }
   /** Resolves when nothing is being drawn. */
   settled(): Promise<void> { return this.running ? new Promise((r) => this.waiting.push(r)) : Promise.resolve(); }
 
@@ -57,6 +62,8 @@ export class Engine {
   private restart() {
     this.port.end();
     this.restarts++;
+    for (const r of this.asked.values()) r(null);
+    this.asked.clear();
     this.port = this.start();
     for (const [id, art] of Object.entries(this.arts)) this.port.post({ type: 'art', id, art });
     this.finish();
@@ -69,6 +76,7 @@ export class Engine {
     for (const w of this.waiting.splice(0)) w();
   }
   private answer(r: Response) {
+    if (r.type === 'picked') { this.asked.get(r.ask)?.(r.id); this.asked.delete(r.ask); return; }
     if (r.job !== this.running?.job) return;
     if (r.type === 'drawn') this.hooks.drawn(r.drawing, this.running.doc);
     else if (r.type === 'failed') this.hooks.failed(r.message);
