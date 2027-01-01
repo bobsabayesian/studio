@@ -1,0 +1,360 @@
+/** What the drawing tools do with the pointer. Places are in mm on the page; a layer that was moved or turned keeps its shapes in its own measure. */
+import { addKnot, align, arcTangent, arcThrough, distribute, dropKnots, heading, nearestOn, pullHandle, reversed, setSmooth, shiftKnots, tidyStroke, units, type Edge } from '../draw/edit';
+import { inside, shapeAt, shapesIn } from '../draw/hit';
+import { boxOf, inverse, MAX_KNOTS, MAX_SHAPES, moved, scaleAbout, tidy, toPage, toPath, type PathShape, type Shape } from '../draw/shapes';
+import { snap, snapMove, targetsOf, type Snapped, type Targets } from '../draw/snap';
+import { allLayers, copyShapes, findLayer, insertAbove } from '../doc/tree';
+import { HOME, newId, type DrawingLayer } from '../doc/types';
+import { lengthOf, turnAbout, type Bounds, type Matrix, type XY } from '../geo/paths';
+import { changeLayer, changeLayers, docNow, engine, pageNow, say, seal, select, setPref, useStudio, type Tool } from './store';
+
+/** The pointer: where it is, how many mm a screen pixel is, and the keys held. */
+export interface Point { at: XY; px: number; shift?: boolean; alt?: boolean; touch?: boolean }
+const { getState: get, setState: set } = useStudio;
+/** how near, in screen pixels, counts as touching */
+const near = (p: Point) => (p.touch ? 16 : 7) * p.px;
+const dist = (a: XY, b: XY) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// ---- the layer being drawn on
+
+export const drawingLayer = (): DrawingLayer | null => { const l = findLayer(pageNow().layers, get().selected); return l?.kind === 'drawing' && !l.hidden ? l : null; };
+const matrixOf = (l: DrawingLayer | null): Matrix => { const p = pageNow(); return toPage(l?.place ?? HOME, p.widthMm, p.heightMm); };
+/** A layer's shapes as they lie on the page. */
+export const onPage = (l: DrawingLayer | null): Shape[] => { const m = matrixOf(l); return l ? l.shapes.map((s) => moved(s, m)) : []; };
+export const chosenOnPage = (l = drawingLayer()): Shape[] => { const { chosen } = get(), m = matrixOf(l); return l ? l.shapes.filter((s) => chosen.includes(s.id)).map((s) => moved(s, m)) : []; };
+/** Put back shapes given as they lie on the page. Those left out are as they were; `null` takes one away. */
+function put(next: Map<string, Shape | null>, key: string | null = null) {
+  const l = drawingLayer();
+  if (!l) return;
+  const back = inverse(matrixOf(l));
+  changeLayer<DrawingLayer>(l.id, (q) => ({ ...q, shapes: q.shapes.flatMap((s) => { const n = next.get(s.id); return n === undefined ? [s] : n ? [tidy(moved(n, back))] : []; }) }), key);
+}
+const putAll = (shapes: Shape[], key: string | null = null) => put(new Map(shapes.map((s) => [s.id, s])), key);
+/** Change each chosen shape, seen as it lies on the page. */
+export const changeChosen = (f: (s: Shape) => Shape | null, key: string | null = null) => put(new Map(chosenOnPage().map((s) => [s.id, f(s)])), key);
+
+export function ink(): string { const { pen } = get().nib, pens = docNow().pens; return pens.some((p) => p.id === pen) ? pen : pens[0]!.id; }
+/** Add shapes, given as they lie on the page, to the chosen drawing or else to a new one above the chosen layer. */
+export function addShapes(shapes: Shape[], choose = true): boolean {
+  const l = drawingLayer(), knots = (list: Shape[]) => list.reduce((n, s) => n + (s.kind === 'path' ? s.knots.length : 1), 0);
+  if (l && (l.shapes.length + shapes.length > MAX_SHAPES || knots(l.shapes) + knots(shapes) > MAX_KNOTS)) { say('This drawing layer is full. Choose another layer and draw to start a new one.', 'error'); return false; }
+  const back = inverse(matrixOf(l)), made = shapes.map((s) => tidy(moved(s, back)));
+  if (l) changeLayer<DrawingLayer>(l.id, (q) => ({ ...q, shapes: [...q.shapes, ...made] }));
+  else {
+    const layer: DrawingLayer = { id: newId(), name: 'Drawing', kind: 'drawing', shapes: made, place: { ...HOME } }, { selected } = get();
+    changeLayers((ls) => insertAbove(ls, selected === 'page' ? null : selected, layer, true));
+    select(layer.id);
+  }
+  seal();
+  set({ chosen: choose ? made.map((s) => s.id) : [], knots: [] });
+  return true;
+}
+
+// ---- snapping
+
+const snapTargets = (but: string[] = []): Targets => {
+  const { snaps } = get(), page = pageNow(), skip = new Set(but);
+  const shapes = snaps.objects ? allLayers(page.layers).filter((l): l is DrawingLayer => l.kind === 'drawing' && !l.hidden).flatMap(onPage).filter((s) => !skip.has(s.id)) : [];
+  return targetsOf(shapes, snaps.objects ? page : null, snaps.grid ? snaps.gridMm : null, snaps.objects);
+};
+/** the targets for the move under way, found once: nothing else changes while it lasts */
+let targets: Targets | null = null;
+function pulled(p: Point, extra: Shape[] = []): XY {
+  if (p.alt) { set({ mark: null }); return p.at; }
+  const t = (targets ??= snapTargets()), s: Snapped = snap(p.at, extra.length ? { ...t, points: [...t.points, ...targetsOf(extra, null, null).points.filter((q) => q.kind === 'point')] } : t, near(p));
+  set({ mark: s.kind && s.kind !== 'grid' ? s : null });
+  // placed by eye: as fine as the screen shows, in round numbers
+  const fine = p.px > 0.05 ? 10 : 100, free = (v: number, k: 0 | 1) => (v === p.at[k] ? Math.round(v * fine) / fine : v);
+  return [free(s.at[0], 0), free(s.at[1], 1)];
+}
+/** The nearest place from `a` in one of 24 directions. */
+function straightened(a: XY, b: XY): XY { const step = Math.PI / 12, k = Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / step) * step, l = dist(a, b) * Math.cos(Math.atan2(b[1] - a[1], b[0] - a[0]) - k); return [a[0] + l * Math.cos(k), a[1] + l * Math.sin(k)]; }
+
+// ---- the tools
+
+type Act =
+  | { kind: 'move'; from: XY; shapes: Shape[]; box: Bounds; clear: boolean; still: boolean }
+  | { kind: 'scale'; shapes: Shape[]; anchor: XY; grip: XY; ways: XY; still: boolean }
+  | { kind: 'turn'; shapes: Shape[]; centre: XY; from: number }
+  | { kind: 'band'; from: XY; add: boolean; still: boolean; point: Point }
+  | { kind: 'knots'; from: XY; grip: XY; shapes: PathShape[]; which: string[]; still: boolean }
+  | { kind: 'handle'; shape: PathShape; index: number; which: 'in' | 'out' }
+  | { kind: 'pen'; from: XY; still: boolean }
+  | { kind: 'stroke'; pts: XY[] }
+  | { kind: 'drag'; from: XY }
+  | { kind: 'arc'; from: XY }
+  | { kind: 'words' };
+let act: Act | null = null;
+/** the arc being made: where it starts, the way it sets off if it runs on from a line, and where it ends */
+let arc: { a: XY; dir: XY | null; b: XY | null } | null = null;
+/** the path the pen is adding to, when it took one up again */
+let extending: string | null = null;
+
+const knotKey = (id: string, i: number) => `${id}:${i}`;
+export const knotsChosen = (id: string): number[] => get().knots.filter((k) => k.startsWith(`${id}:`)).map((k) => Number(k.slice(id.length + 1)));
+/** The chosen shapes as paths whose points can be edited. */
+export const pathsChosen = (): PathShape[] => chosenOnPage().flatMap((s) => toPath(s) ?? []);
+const path = (knots: PathShape['knots'], closed = false): PathShape => ({ id: newId(), kind: 'path', pen: ink(), knots, closed });
+
+/** Where the grips of the box round the chosen shapes are: eight to scale by, and one to turn. */
+export function grips(b: Bounds, px: number): { at: XY; ways: XY | null }[] {
+  const pad = 6 * px, [x0, y0, x1, y1] = [b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad], xs = [x0, (x0 + x1) / 2, x1], ys = [y0, (y0 + y1) / 2, y1];
+  const out: { at: XY; ways: XY | null }[] = [{ at: [xs[1]!, y0 - 24 * px], ways: null }];
+  for (const i of [0, 1, 2]) for (const j of [0, 1, 2]) {
+    // the middle ones only where there is room, and something to stretch
+    if ((i === 1 && j === 1) || (i === 1 && (x1 - x0 < 40 * px || b.y1 - b.y0 < 1e-6)) || (j === 1 && (y1 - y0 < 40 * px || b.x1 - b.x0 < 1e-6))) continue;
+    out.push({ at: [xs[i]!, ys[j]!], ways: [i - 1, j - 1] });
+  }
+  return out;
+}
+const withGroups = (shapes: Shape[], ids: string[]): string[] => units(shapes).filter((u) => u.some((s) => ids.includes(s.id))).flat().map((s) => s.id);
+
+function downSelect(p: Point) {
+  const l = drawingLayer(), shapes = onPage(l), { chosen } = get(), mine = shapes.filter((s) => chosen.includes(s.id)), box = boxOf(mine);
+  if (box) {
+    const grip = grips(box, p.px).find((g) => dist(g.at, p.at) < (p.touch ? 16 : 9) * p.px);
+    if (grip && !grip.ways) { const centre: XY = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2]; act = { kind: 'turn', shapes: mine, centre, from: Math.atan2(p.at[1] - centre[1], p.at[0] - centre[0]) }; return; }
+    if (grip?.ways) { const [i, j] = grip.ways, x = (k: number) => (k < 0 ? box.x0 : k > 0 ? box.x1 : (box.x0 + box.x1) / 2), y = (k: number) => (k < 0 ? box.y0 : k > 0 ? box.y1 : (box.y0 + box.y1) / 2); act = { kind: 'scale', shapes: mine, anchor: [x(-i), y(-j)], grip: [x(i), y(j)], ways: grip.ways, still: true }; targets = snapTargets(chosen); return; }
+  }
+  const hit = shapeAt(shapes, p.at, near(p));
+  if (hit) {
+    const ids = withGroups(shapes, [hit.id]), had = chosen.includes(hit.id);
+    if (p.shift) { set({ chosen: had ? chosen.filter((c) => !ids.includes(c)) : [...chosen, ...ids] }); if (had) return; } else if (!had) set({ chosen: ids });
+  } else if (!box || p.shift || !inside(box, p.at)) { act = { kind: 'band', from: p.at, add: !!p.shift, still: true, point: p }; return; }
+  const now = get().chosen, moving = shapes.filter((s) => now.includes(s.id)), around = boxOf(moving);
+  if (around) { act = { kind: 'move', from: p.at, shapes: moving, box: around, clear: !hit, still: true }; targets = snapTargets(now); }
+}
+function downPoints(p: Point) {
+  const l = drawingLayer(), shapes = onPage(l), paths = pathsChosen(), { knots } = get(), r = (p.touch ? 16 : 9) * p.px;
+  // handles first: they are only shown for chosen points
+  for (const s of paths) for (const i of knotsChosen(s.id)) { const k = s.knots[i]; for (const which of ['in', 'out'] as const) if (k?.[which] && dist([k.at[0] + k[which]![0], k.at[1] + k[which]![1]], p.at) < r) { act = { kind: 'handle', shape: s, index: i, which }; targets = snapTargets([s.id]); return; } }
+  let best: { s: PathShape; i: number; d: number } | null = null;
+  for (const s of paths) s.knots.forEach((k, i) => { const d = dist(k.at, p.at); if (d < r && (!best || d < best.d)) best = { s, i, d }; });
+  const hit = best as { s: PathShape; i: number } | null;
+  if (hit) {
+    const key = knotKey(hit.s.id, hit.i), had = knots.includes(key);
+    if (p.shift) { set({ knots: had ? knots.filter((k) => k !== key) : [...knots, key] }); if (had) return; } else if (!had) set({ knots: [key] });
+    const which = get().knots;
+    act = { kind: 'knots', from: p.at, grip: hit.s.knots[hit.i]!.at, shapes: paths.filter((s) => which.some((k) => k.startsWith(`${s.id}:`))), which, still: true };
+    targets = snapTargets(act.shapes.map((s) => s.id));
+    // the other points of the same shape are still worth meeting
+    targets.points.push(...act.shapes.flatMap((s) => s.knots.flatMap((k, i) => (which.includes(knotKey(s.id, i)) ? [] : [{ at: k.at, kind: 'point' as const }]))));
+    return;
+  }
+  const over = shapeAt(shapes, p.at, near(p));
+  if (!over) { act = { kind: 'band', from: p.at, add: !!p.shift, still: true, point: p }; return; }
+  const { chosen } = get();
+  if (!chosen.includes(over.id)) set({ chosen: p.shift ? [...chosen, over.id] : [over.id], knots: [] });
+  else if (!p.shift) set({ knots: [] });
+  const moving = chosenOnPage(), around = boxOf(moving);
+  if (around) { act = { kind: 'move', from: p.at, shapes: moving, box: around, clear: false, still: true }; targets = snapTargets(get().chosen); }
+}
+/** An open path that ends at a place. */
+function endAt(at: XY, reach: number): { p: PathShape; end: 'start' | 'end' } | null {
+  for (const s of onPage(drawingLayer())) if (s.kind === 'path' && !s.closed) { if (dist(s.knots[s.knots.length - 1]!.at, at) < reach) return { p: s, end: 'end' }; if (dist(s.knots[0]!.at, at) < reach) return { p: s, end: 'start' }; }
+  return null;
+}
+function downPen(p: Point) {
+  const { draft } = get();
+  if (draft?.kind !== 'path') {
+    const on = p.alt ? null : endAt(p.at, near(p));
+    if (on) { extending = on.p.id; set({ draft: on.end === 'end' ? on.p : reversed(on.p), hover: null }); return; }
+    const at = pulled(p);
+    set({ draft: path([{ at }]) }); act = { kind: 'pen', from: p.at, still: true };
+    return;
+  }
+  const ks = draft.knots, last = ks[ks.length - 1]!;
+  if (dist(last.at, p.at) < near(p)) { finish(); return; }
+  if (ks.length > 1 && dist(ks[0]!.at, p.at) < near(p)) { set({ draft: { ...draft, closed: true } }); finish(); return; }
+  const at = p.shift ? straightened(last.at, p.at) : pulled(p, [draft]);
+  set({ draft: { ...draft, knots: [...ks, { at }] } });
+  act = { kind: 'pen', from: p.at, still: true };
+}
+function downArc(p: Point) {
+  const at = pulled(p);
+  if (!arc) { const on = p.alt ? null : endAt(at, 1e-3); arc = { a: at, dir: on ? heading(on.p, on.end) : null, b: null }; act = { kind: 'arc', from: p.at }; set({ draft: path([{ at }, { at }]) }); return; }
+  if (!arc.b) { endArc(at); return; }
+  if (dist(arc.a, arc.b) > 1e-6) { set({ draft: path(arcThrough(arc.a, p.at, arc.b)) }); finish(); }
+}
+function endArc(at: XY) {
+  if (!arc || dist(arc.a, at) < 1e-3) return;
+  arc.b = at;
+  set({ draft: path(arc.dir ? arcTangent(arc.a, arc.dir, at) : [{ at: arc.a }, { at }]) });
+  if (arc.dir) finish();
+}
+/** The shape a drag from `a` to `b` makes. */
+export function dragged(tool: Tool, a: XY, b: XY, even = false): Shape | null {
+  const { nib } = get(), base = { id: newId(), pen: ink() };
+  if (tool === 'line') { const e = even ? straightened(a, b) : b; return dist(a, e) > 1e-3 ? { ...base, kind: 'path', knots: [{ at: a }, { at: e }], closed: false } : null; }
+  if (tool === 'polygon' || tool === 'star') { const r = dist(a, b); return r > 1e-3 ? { ...base, kind: 'regular', at: a, r, sides: tool === 'star' ? nib.points : nib.sides, depth: tool === 'star' ? nib.depth : 0, turn: even ? 0 : (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + 90, round: 0 } : null; }
+  let [w, h] = [b[0] - a[0], b[1] - a[1]];
+  if (even) { const s = Math.max(Math.abs(w), Math.abs(h)); w = w < 0 ? -s : s; h = h < 0 ? -s : s; }
+  if (Math.abs(w) < 1e-3 || Math.abs(h) < 1e-3) return null;
+  const x0 = Math.min(a[0], a[0] + w), y0 = Math.min(a[1], a[1] + h), x1 = Math.max(a[0], a[0] + w), y1 = Math.max(a[1], a[1] + h);
+  if (tool === 'oval') return { ...base, kind: 'oval', at: [(x0 + x1) / 2, (y0 + y1) / 2], rx: (x1 - x0) / 2, ry: (y1 - y0) / 2, turn: 0 };
+  return { ...base, kind: 'path', closed: true, knots: ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as XY[]).map((at) => ({ at })) };
+}
+
+export function pointerDown(p: Point) {
+  const { tool, nib } = get();
+  targets = null; act = null;
+  if (tool === 'select') downSelect(p);
+  else if (tool === 'points') downPoints(p);
+  else if (tool === 'pen') downPen(p);
+  else if (tool === 'arc') downArc(p);
+  else if (tool === 'pencil') { act = { kind: 'stroke', pts: [p.at] }; }
+  else if (tool === 'text') { const at = pulled(p); if (addShapes([{ id: newId(), kind: 'text', pen: ink(), at, text: 'Text', size: nib.size, face: nib.face, align: 'left', turn: 0 }])) { set({ tool: 'select', mark: null }); act = { kind: 'words' }; } }
+  else if (tool !== 'hand') act = { kind: 'drag', from: pulled(p) };
+}
+export function pointerMove(p: Point) {
+  const { tool, draft } = get(), by = (from: XY): XY => [p.at[0] - from[0], p.at[1] - from[1]];
+  const a = act;
+  if (!a) {
+    // nothing held: show where a click would land
+    if (tool === 'hand' || tool === 'select' || tool === 'points' || tool === 'pencil') return;
+    if (tool === 'arc' && arc?.b) { set({ draft: path(arcThrough(arc.a, p.at, arc.b)), mark: null }); return; }
+    const last = tool === 'pen' && draft?.kind === 'path' ? draft.knots[draft.knots.length - 1]!.at : null, at = last && p.shift ? straightened(last, p.at) : pulled(p, draft ? [draft] : []);
+    if (tool === 'arc' && arc) set({ draft: path(arc.dir && dist(arc.a, at) > 1e-3 ? arcTangent(arc.a, arc.dir, at) : [{ at: arc.a }, { at }]) });
+    set({ hover: at });
+    return;
+  }
+  if ('still' in a && a.still) { const from = a.kind === 'scale' ? null : a.from; if (from && dist(from, p.at) < 3 * p.px) return; a.still = false; }
+  if (a.kind === 'move') {
+    let d = by(a.from);
+    if (p.shift) d = Math.abs(d[0]) > Math.abs(d[1]) ? [d[0], 0] : [0, d[1]];
+    else if (!p.alt && targets) { const anchors = a.shapes.slice(0, 60).flatMap((s) => (s.kind === 'path' ? s.knots.slice(0, 60).map((k) => k.at) : [s.at])), got = snapMove(d, anchors, a.box, targets, near(p)); d = got.by; set({ mark: got.mark }); } else set({ mark: null });
+    putAll(a.shapes.map((s) => moved(s, [1, 0, 0, 1, ...d])), 'move');
+  } else if (a.kind === 'scale') {
+    const at = pulled(p), [i, j] = a.ways, ratio = (k: 0 | 1) => { const whole = a.grip[k] - a.anchor[k]; return Math.abs(whole) < 1e-9 ? 1 : (at[k] - a.anchor[k]) / whole; };
+    let sx = i ? ratio(0) : 1, sy = j ? ratio(1) : 1;
+    // words keep their proportions, and so does anything while Shift is held
+    if (p.shift || a.shapes.some((s) => s.kind === 'text')) { const s = i && j ? Math.max(Math.abs(sx), Math.abs(sy)) : Math.abs(i ? sx : sy); sx = sy = s; }
+    const some = (v: number) => (Math.abs(v) < 0.001 ? 0.001 : v);
+    putAll(a.shapes.map((s) => moved(s, scaleAbout(a.anchor, some(sx), some(sy)))), 'scale');
+  } else if (a.kind === 'turn') {
+    let deg = ((Math.atan2(p.at[1] - a.centre[1], p.at[0] - a.centre[0]) - a.from) * 180) / Math.PI;
+    if (p.shift) deg = Math.round(deg / 15) * 15;
+    putAll(a.shapes.map((s) => moved(s, turnAbout(a.centre, deg))), 'turn');
+  } else if (a.kind === 'band') set({ band: { x0: Math.min(a.from[0], p.at[0]), y0: Math.min(a.from[1], p.at[1]), x1: Math.max(a.from[0], p.at[0]), y1: Math.max(a.from[1], p.at[1]) } });
+  else if (a.kind === 'knots') {
+    // the point that was taken hold of is the one that is pulled
+    const want: XY = [a.grip[0] + p.at[0] - a.from[0], a.grip[1] + p.at[1] - a.from[1]], to = p.shift ? straightened(a.grip, want) : pulled({ ...p, at: want }), d: XY = [to[0] - a.grip[0], to[1] - a.grip[1]];
+    putAll(a.shapes.map((s) => shiftKnots(s, a.which.filter((k) => k.startsWith(`${s.id}:`)).map((k) => Number(k.slice(s.id.length + 1))), d)), 'knots');
+  } else if (a.kind === 'handle') { const at = a.shape.knots[a.index]!.at; putAll([pullHandle(a.shape, a.index, a.which, p.shift ? straightened(at, p.at) : p.at)], 'handle'); }
+  else if (a.kind === 'pen' && draft?.kind === 'path') { const k = draft.knots[draft.knots.length - 1]!, to = p.shift ? straightened(k.at, p.at) : p.at, out: XY = [to[0] - k.at[0], to[1] - k.at[1]]; set({ draft: { ...draft, knots: [...draft.knots.slice(0, -1), { at: k.at, in: [-out[0], -out[1]], out, smooth: true }] }, hover: null, mark: null }); }
+  else if (a.kind === 'stroke') { a.pts.push(p.at); set({ draft: path(a.pts.map((at) => ({ at }))) }); }
+  else if (a.kind === 'drag') set({ draft: dragged(tool, a.from, pulled(p), p.shift) });
+  else if (a.kind === 'arc' && arc) { const at = pulled(p); set({ draft: path(arc.dir && dist(arc.a, at) > 1e-3 ? arcTangent(arc.a, arc.dir, at) : [{ at: arc.a }, { at }]) }); }
+}
+export function pointerUp(p: Point) {
+  const a = act, { tool } = get();
+  act = null;
+  if (!a) return;
+  if (a.kind === 'move' && a.still && a.clear) set({ chosen: [], knots: [] });
+  else if (a.kind === 'band') {
+    const { band } = get(), l = drawingLayer(), shapes = onPage(l), old = get();
+    if (a.still || !band) { if (!a.add) set({ chosen: tool === 'points' && old.knots.length ? old.chosen : [], knots: [] }); void pick(a.point); }
+    else if (tool === 'points') {
+      const ks = pathsChosen().flatMap((s) => s.knots.flatMap((k, i) => (inside(band, k.at) ? [knotKey(s.id, i)] : [])));
+      if (ks.length || old.chosen.length) set({ knots: [...new Set([...(a.add ? old.knots : []), ...ks])] }); else set({ chosen: shapesIn(shapes, band).map((s) => s.id) });
+    } else set({ chosen: [...new Set([...(a.add ? old.chosen : []), ...withGroups(shapes, shapesIn(shapes, band).map((s) => s.id))])] });
+  } else if (a.kind === 'stroke') {
+    const first = a.pts[0]!, last = a.pts[a.pts.length - 1]!, closed = a.pts.length > 8 && dist(first, last) < 9 * p.px && lengthOf(a.pts) > 60 * p.px, knots = tidyStroke(a.pts, Math.max(0.08, 1.6 * p.px), closed);
+    set({ draft: null });
+    if (knots.length > 1 && lengthOf(a.pts) > 2 * p.px) addShapes([path(knots, closed)], false);
+  } else if (a.kind === 'drag') { const { draft } = get(); set({ draft: null }); if (draft && dist(a.from, p.at) > 2 * p.px) addShapes([draft]); }
+  else if (a.kind === 'arc' && dist(a.from, p.at) > 4 * p.px) endArc(pulled(p));
+  // only now: a press takes the focus away again
+  else if (a.kind === 'words') set({ typing: true });
+  set({ band: null, mark: null });
+  targets = null;
+  seal();
+}
+/** A second finger came down, or the window took the pointer: what was being dragged goes back to how it was. */
+export function pointerCancel() {
+  const a = act;
+  act = null; targets = null;
+  if (a && 'shapes' in a && !('still' in a && a.still)) putAll(a.shapes, a.kind); else if (a?.kind === 'handle') putAll([a.shape], 'handle');
+  seal();
+  if (a?.kind === 'pen') { const { draft } = get(); if (draft?.kind === 'path') set({ draft: draft.knots.length > 1 ? { ...draft, knots: draft.knots.slice(0, -1) } : null }); }
+  else if (a?.kind === 'stroke' || a?.kind === 'drag') set({ draft: null }); else if (a?.kind === 'arc') { arc = null; set({ draft: null }); }
+  set({ band: null, mark: null });
+}
+export function doubleClick(p: Point) {
+  const { tool } = get();
+  if (tool === 'select') {
+    const s = shapeAt(onPage(drawingLayer()), p.at, near(p));
+    if (s) set(s.kind === 'text' ? { chosen: [s.id], typing: true } : { tool: 'points', chosen: [s.id], knots: [] });
+  } else if (tool === 'points') {
+    for (const s of pathsChosen()) {
+      const i = s.knots.findIndex((k) => dist(k.at, p.at) < 9 * p.px);
+      if (i >= 0) { smoothKnots(!s.knots[i]!.in && !s.knots[i]!.out, [knotKey(s.id, i)]); return; }
+      const on = nearestOn(s, p.at);
+      if (on.d < near(p)) { putAll([addKnot(s, on.side, on.t)]); set({ knots: [knotKey(s.id, on.side + 1)] }); return; }
+    }
+  }
+}
+/** With nothing drawn by hand under a click, choose the layer whose line is there. */
+async function pick(p: Point) {
+  const id = await engine.pick(p.at, near(p));
+  if (!id || id === get().selected || !findLayer(pageNow().layers, id)) return;
+  select(id);
+  const l = drawingLayer(), s = l && shapeAt(onPage(l), p.at, near(p));
+  if (l && s) set({ chosen: withGroups(onPage(l), [s.id]) });
+}
+
+// ---- ending and undoing a shape under way
+
+/** Keep the path being drawn. */
+export function finish() {
+  const { draft } = get(), was = extending;
+  arc = null; extending = null; act = null; targets = null;
+  set({ draft: null, hover: null, mark: null });
+  if (draft?.kind !== 'path' || draft.knots.length < 2) return;
+  if (was) { putAll([{ ...draft, id: was }]); seal(); set({ chosen: [was], knots: [] }); } else addShapes([draft]);
+}
+export function abandon() { arc = null; extending = null; act = null; targets = null; set({ draft: null, hover: null, mark: null, band: null }); }
+/** One step back in the shape being drawn. False when there is none. */
+export function stepBack(): boolean {
+  const { draft } = get();
+  if (!draft) return false;
+  if (draft.kind === 'path' && draft.knots.length > 1 && get().tool === 'pen') set({ draft: { ...draft, knots: draft.knots.slice(0, -1) } }); else abandon();
+  return true;
+}
+export function setTool(tool: Tool) { if (get().draft) finish(); set({ tool, hover: null, mark: null, band: null, adding: null, ...(tool === 'points' ? {} : { knots: [] }) }); }
+
+// ---- what the panel and the keys do
+
+export function removeChosen(): boolean {
+  const { tool, knots, chosen } = get();
+  if (tool === 'points' && knots.length) { put(new Map(pathsChosen().flatMap((s) => { const which = knotsChosen(s.id); return which.length ? [[s.id, dropKnots(s, which)] as const] : []; }))); set({ knots: [] }); return true; }
+  if (!chosen.length || !drawingLayer()) return false;
+  changeChosen(() => null);
+  set({ chosen: [], knots: [] });
+  return true;
+}
+export function nudge(by: XY) {
+  const { tool, knots } = get();
+  if (tool === 'points' && knots.length) putAll(pathsChosen().map((s) => shiftKnots(s, knotsChosen(s.id), by)), 'nudge'); else changeChosen((s) => moved(s, [1, 0, 0, 1, ...by]), 'nudge');
+}
+export const transformChosen = (m: Matrix, key: string | null = null) => changeChosen((s) => moved(s, m), key);
+export function smoothKnots(on: boolean, which = get().knots) { putAll(pathsChosen().map((s) => which.filter((k) => k.startsWith(`${s.id}:`)).reduce((q, k) => setSmooth(q, Number(k.slice(s.id.length + 1)), on), s))); }
+/** Round corners: the chosen points, or with none chosen every corner. */
+export function roundCorners(round: number) {
+  changeChosen((s) => { if (s.kind === 'regular' && !knotsChosen(s.id).length) return { ...s, round }; const p = toPath(s), which = p ? knotsChosen(p.id) : []; return p && s.kind !== 'oval' ? { ...p, knots: p.knots.map((k, i) => { if (which.length && !which.includes(i)) return k; const { round: _, ...rest } = k; return round > 0 && !k.in && !k.out ? { ...rest, round } : rest; }) } : s; }, 'round');
+}
+export const alignChosen = (to: Edge) => putAll(align(chosenOnPage(), to));
+export const distributeChosen = (way: 'across' | 'down') => putAll(distribute(chosenOnPage(), way));
+export function groupChosen(how: 'group' | 'join' | 'apart') {
+  const id = newId();
+  changeChosen((s) => { const { group: _, join: __, ...rest } = s; return (how === 'apart' ? rest : how === 'group' ? { ...s, group: id } : { ...rest, join: id }) as Shape; });
+}
+export function chooseAll() { const l = drawingLayer(); if (l) set(get().tool === 'points' && get().chosen.length ? { knots: pathsChosen().flatMap((s) => s.knots.map((_, i) => knotKey(s.id, i))) } : { chosen: l.shapes.map((s) => s.id) }); }
+let clip: Shape[] = [];
+export function copyChosen(): boolean { const s = chosenOnPage(); if (!s.length) return false; clip = s; return true; }
+/** Put the copied shapes on the page, a little aside so they can be seen. */
+export function paste(aside = 5) { if (!clip.length) return; clip = copyShapes(clip).map((s) => moved(s, [1, 0, 0, 1, aside, aside])); addShapes(clip); }
+export function duplicateChosen(): boolean { const keep = clip; if (!copyChosen()) return false; paste(); clip = keep; return true; }
+
+export function setSnaps(v: Partial<ReturnType<typeof get>['snaps']>) { const snaps = { ...get().snaps, ...v }; set({ snaps }); setPref('studio.snaps', JSON.stringify(snaps)); }
+export const setNib = (v: Partial<ReturnType<typeof get>['nib']>) => set((s) => ({ nib: { ...s.nib, ...v } }));

@@ -1,5 +1,6 @@
 import { allLayers, usedLayers } from '../doc/tree';
 import type { Art, Arts, ArtLayer, Doc, Layer, Page, Placement } from '../doc/types';
+import { drawShapes } from '../draw/shapes';
 import { hatch } from '../geo/hatch';
 import { flattenSub, parsePath } from '../geo/pathdata';
 import { assertSize, boundsOf, clipToBox, countPoints, multiply, ToolError, transformPaths, translate, turnAbout, type Bounds, type Path } from '../geo/paths';
@@ -38,6 +39,8 @@ export interface Evaluated {
   paths: Path[];
   /** what went wrong, by layer id; such a layer is passed over */
   errors: Record<string, string>;
+  /** the lines as each layer left them, lowest first, to tell which layer a line belongs to */
+  parts: { id: string; paths: Path[] }[];
   /** where each layer's own lines are, before anything above changes them */
   bounds: Record<string, Bounds>;
 }
@@ -47,7 +50,7 @@ export interface Hooks {
 }
 export class Stopped extends Error {}
 
-interface Item { id: string; key: string; paths: Path[] }
+interface Item { id: string; key: string; paths: Path[]; /** a folder's layers */ inside?: Item[] }
 
 /** What a tool may read besides its settings. */
 export type Sources = Pick<Ctx, 'pens' | 'layer' | 'image'>;
@@ -146,7 +149,7 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
       const add = (item: Item) => { known.set(l.id, item); if (!l.hidden) items.push(item); const b = boundsOf(item.paths); if (b) bounds[l.id] = b; };
       if (l.kind === 'folder') {
         const inside = await run(l.children);
-        if (inside.length) add(joined(l.id, inside));
+        if (inside.length) add({ ...joined(l.id, inside), inside });
         continue;
       }
       if (l.kind === 'modifier') {
@@ -168,6 +171,9 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
       if (l.kind === 'art') {
         key = hashText(JSON.stringify([l.artId, !!arts[l.artId], l.pens, l.fill, l.hatchMm, l.hatchDeg, l.place, about]));
         draw = () => drawArt(l, arts, doc, page);
+      } else if (l.kind === 'drawing') {
+        key = hashText(JSON.stringify(['drawing', l.shapes, l.place, about]));
+        draw = () => placed(transformPaths(drawShapes(l.shapes, 0.02 / Math.max(1, l.place.scale)), translate(page.widthMm / 2, page.heightMm / 2)), l.place, page);
       } else {
         const t = toolById(l.tool);
         if (t?.kind !== 'generator') continue;
@@ -184,7 +190,8 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
   const all = await run(page.layers);
   const m = page.cropToMargins ? page.marginMm : 0;
   const paths = clipToBox(all.flatMap((i) => i.paths), { x0: m, y0: m, x1: page.widthMm - m, y1: page.heightMm - m });
-  return { paths, errors, bounds };
+  const apart = (i: Item): Item[] => (i.inside ? i.inside.flatMap(apart) : [i]);
+  return { paths, errors, bounds, parts: all.flatMap(apart) };
 }
 
 /** Shapes of different layers must not be taken for one shape. */

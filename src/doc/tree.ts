@@ -1,6 +1,7 @@
 /** Changes to a list of layers with folders in it. Each returns a new list and leaves the old one alone, so undo can keep it. */
 import type { Param } from '../tools/contract';
 import { toolById } from '../tools/registry';
+import type { Shape } from '../draw/shapes';
 import { newId, type Layer } from './types';
 
 /** The layer with each of its tool's settings passed through `f`, which is told what kind of setting it is. */
@@ -67,8 +68,13 @@ export function nudgeLayer(layers: Layer[], id: string, by: 1 | -1): Layer[] {
 /** A copy with ids of its own. Where a copied layer uses another copied one, the copies use each other. */
 export function copyLayer(l: Layer): Layer {
   const ids = new Map(allLayers([l]).map((q) => [q.id, newId()]));
-  const copy = (q: Layer): Layer => (q.kind === 'folder' ? { ...q, id: ids.get(q.id)!, children: q.children.map(copy) } : mapParams({ ...q, id: ids.get(q.id)! }, (v, p) => (p.type === 'layer' ? (ids.get(v as string) ?? v) : v)));
+  const copy = (q: Layer): Layer => (q.kind === 'drawing' ? { ...q, id: ids.get(q.id)!, shapes: copyShapes(q.shapes) } : q.kind === 'folder' ? { ...q, id: ids.get(q.id)!, children: q.children.map(copy) } : mapParams({ ...q, id: ids.get(q.id)! }, (v, p) => (p.type === 'layer' ? (ids.get(v as string) ?? v) : v)));
   return copy(l);
+}
+/** Shapes with ids of their own. Those grouped or joined are so among themselves, and not with the ones they came from. */
+export function copyShapes(shapes: Shape[]): Shape[] {
+  const ids = new Map<string, string>(), fresh = (k: string) => ids.get(k) ?? (ids.set(k, newId()), ids.get(k)!);
+  return shapes.map((s) => ({ ...s, id: newId(), ...(s.group ? { group: fresh(`g${s.group}`) } : {}), ...(s.join ? { join: fresh(`j${s.join}`) } : {}) }));
 }
 export function allLayers(layers: Layer[]): Layer[] {
   return layers.flatMap((l) => (l.kind === 'folder' ? [l, ...allLayers(l.children)] : [l]));

@@ -4,7 +4,10 @@ import { copyLayer, findLayer, insertAbove, removeLayer, updateLayer } from '../
 import { HOME, newDoc, newId, toolLayer, type Art, type Arts, type ArtLayer, type Doc, type Layer, type Page } from '../doc/types';
 import { Engine } from '../engine/client';
 import type { Drawing } from '../engine/protocol';
-import type { XY } from '../geo/paths';
+import type { Shape } from '../draw/shapes';
+import type { Snapped } from '../draw/snap';
+import type { Bounds, XY } from '../geo/paths';
+import type { Face } from '../geo/strokefont';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
 import type { Imported } from '../import/svg';
@@ -13,6 +16,8 @@ import { artHash, matchPens } from '../import/svg';
 export type Units = 'mm' | 'in';
 export type Saved = { ws: string; id: string; version: string; dirty: boolean };
 export type SaveState = 'browser' | 'saving' | 'saved' | 'waiting' | 'conflict' | 'offline' | 'refused';
+
+export type Tool = 'hand' | 'select' | 'points' | 'pen' | 'pencil' | 'line' | 'arc' | 'rect' | 'oval' | 'polygon' | 'star' | 'text';
 
 interface State {
   history: History<Doc>;
@@ -32,13 +37,37 @@ interface State {
   spot: { layer: string; name: string; index: number } | null;
   /** the setting that clicks on the drawing add points to */
   adding: { layer: string; name: string } | null;
+
+  tool: Tool;
+  /** the ids of the chosen shapes of the chosen drawing, and its chosen points as `shape:index` */
+  chosen: string[];
+  knots: string[];
+  /** the shape being drawn, as it lies on the page, and where a click would put its next point */
+  draft: Shape | null;
+  hover: XY | null;
+  /** what the pointer was pulled to */
+  mark: Snapped | null;
+  /** the box being dragged round things to choose them */
+  band: Bounds | null;
+  /** a text shape was just made: its words are to be typed */
+  typing: boolean;
+  /** how new shapes are made */
+  nib: { pen: string; sides: number; points: number; depth: number; size: number; face: Face };
+  snaps: { rulers: boolean; grid: boolean; gridMm: number; objects: boolean };
 }
 const pref = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 export const setPref = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* kept for this visit only */ } };
 
+const SNAPS = { rulers: true, grid: false, gridMm: 10, objects: true };
+function readSnaps(): State['snaps'] {
+  try { const v = JSON.parse(pref('studio.snaps') ?? '{}') as Partial<State['snaps']>, on = (k: 'rulers' | 'grid' | 'objects') => (typeof v[k] === 'boolean' ? v[k] : SNAPS[k]); return { rulers: on('rulers'), grid: on('grid'), objects: on('objects'), gridMm: typeof v.gridMm === 'number' && v.gridMm >= 0.5 && v.gridMm <= 200 ? v.gridMm : SNAPS.gridMm }; } catch { return { ...SNAPS }; }
+}
+/** nothing chosen, and nothing under way */
+const IDLE = { spot: null, adding: null, chosen: [], knots: [], draft: null, hover: null, mark: null, band: null, typing: false };
+
 export const useStudio = create<State>(() => ({
   history: startHistory(newDoc()), arts: {}, selected: 'page', drawing: null, drawnDoc: null, busySince: null,
-  units: pref('studio.units') === 'in' ? 'in' : 'mm', saved: null, saveState: 'browser', notice: null, spot: null, adding: null,
+  units: pref('studio.units') === 'in' ? 'in' : 'mm', saved: null, saveState: 'browser', notice: null, ...IDLE, tool: 'hand', nib: { pen: '', sides: 6, points: 5, depth: 0.5, size: 8, face: 'sans' }, snaps: readSnaps(),
 }));
 const { setState: set, getState: get } = useStudio;
 
@@ -69,7 +98,7 @@ export const seal = () => set((s) => { const h = sealHistory(s.history); return 
 function step(f: typeof undo) {
   const h = get().history, next = f(h);
   if (next === h) return;
-  set({ history: next, ...(get().selected !== 'page' && !findLayer(next.now.pages[0]!.layers, get().selected) ? { selected: 'page' } : {}) });
+  set({ history: next, knots: [], ...(get().selected !== 'page' && !findLayer(next.now.pages[0]!.layers, get().selected) ? { selected: 'page', ...IDLE } : {}) });
   show(h.now, next.now);
 }
 export const undoStep = () => step(undo);
@@ -79,7 +108,7 @@ export const changePage = (f: (p: Page) => Page, key: string | null = null) => c
 export const changeLayers = (f: (l: Layer[]) => Layer[], key: string | null = null) => changePage((p) => { const layers = f(p.layers); return layers === p.layers ? p : { ...p, layers }; }, key);
 export const changeLayer = <L extends Layer>(id: string, f: (l: L) => Layer, key: string | null = null) => changeLayers((ls) => updateLayer(ls, id, (l) => f(l as L)), key && `${id}:${key}`);
 export const setParam = (id: string, name: string, value: unknown) => changeLayer<Extract<Layer, { params: unknown }>>(id, (l) => ({ ...l, params: { ...l.params, [name]: value } }), name);
-export const select = (selected: string) => { seal(); set({ selected, spot: null, adding: null }); };
+export const select = (selected: string) => { seal(); set({ selected, ...IDLE }); };
 export const say = (text: string, kind: 'info' | 'error' = 'info') => set({ notice: { text, kind } });
 export const setUnits = (units: Units) => { setPref('studio.units', units); set({ units }); };
 
@@ -158,6 +187,6 @@ export async function usePicture(id: string, name: string, art: Art) {
 /** Put another project on the page. Its undo starts afresh. */
 export function load(doc: Doc, arts: Arts, saved: Saved | null) {
   engine.addArt(arts);
-  set({ history: startHistory(doc), arts, saved, selected: doc.pages[0]!.layers.at(-1)?.id ?? 'page', saveState: saved ? (saved.dirty ? 'waiting' : 'saved') : 'browser', notice: null, spot: null, adding: null, drawing: null, drawnDoc: null });
+  set({ history: startHistory(doc), arts, saved, selected: doc.pages[0]!.layers.at(-1)?.id ?? 'page', saveState: saved ? (saved.dirty ? 'waiting' : 'saved') : 'browser', notice: null, ...IDLE, drawing: null, drawnDoc: null });
   engine.draw(doc);
 }

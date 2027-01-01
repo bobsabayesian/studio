@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { findLayer, nudgeLayer } from '../doc/tree';
+import { findLayer } from '../doc/tree';
 import { importSvg, MAX_SVG_BYTES } from '../import/svg';
 import { Canvas } from './Canvas';
 import { Catalogue } from './Catalogue';
 import { Dialog } from './Dialog';
 import { exportPng, exportSvg, exportTile, tileOf } from './files';
+import { setTool } from './drawing';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
+import { onKey, parts } from './keys';
 import { Layers } from './Layers';
+import { Shortcuts } from './Shortcuts';
 import { readPicture } from './picture';
 import { Projects } from './Projects';
 import { openFile, openProject, projectIn, saveAsNew, saveNow, settle, start, startNew } from './saving';
-import { addArt, addTool, changeLayers, docNow, duplicate, engine, pageNow, redoStep, remove, removePoint, say, seal, select, setPref, undoStep, useDoc, usePage, usePicture, useStudio, type SaveState } from './store';
+import { addArt, addTool, docNow, engine, pageNow, redoStep, say, seal, setPref, undoStep, useDoc, usePage, usePicture, useStudio, type SaveState } from './store';
 import { toolById } from '../tools/registry';
 
 const STATES: Record<SaveState, string> = { browser: 'In this browser only', saving: 'Saving…', saved: 'Saved', waiting: 'Saving soon…', conflict: 'Changed elsewhere', offline: 'Offline, will try again', refused: 'Not saved' };
@@ -20,7 +23,7 @@ const wantsCurves = () => { try { return localStorage.getItem('studio.curves') =
 
 export function App() {
   const doc = useDoc(), page = usePage(), { past, future } = useStudio((s) => s.history), saveState = useStudio((s) => s.saveState), notice = useStudio((s) => s.notice), counts = useStudio((s) => s.drawing?.counts), stale = useStudio((s) => s.busySince === null && !!s.drawnDoc && (s.drawnDoc.pages[0] !== s.history.now.pages[0] || s.drawnDoc.pens !== s.history.now.pens));
-  const [ready, setReady] = useState(false), [open, setOpen] = useState<'tools' | 'projects' | null>(null), [ask, setAsk] = useState<Ask | null>(null), [over, setOver] = useState(false), [curves, setCurves] = useState(wantsCurves);
+  const [ready, setReady] = useState(false), [open, setOpen] = useState<'tools' | 'projects' | 'keys' | null>(null), [ask, setAsk] = useState<Ask | null>(null), [over, setOver] = useState(false), [curves, setCurves] = useState(wantsCurves);
   const file = useRef<HTMLInputElement>(null), menu = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => { void start().finally(() => setReady(true)); }, []);
@@ -55,30 +58,15 @@ export function App() {
   const save = (f: () => Promise<void>) => { menu.current!.open = false; f().catch((e: unknown) => say(e instanceof Error ? e.message : 'The file could not be made.', 'error')); };
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const at = e.target as HTMLElement, typing = !!at.closest?.('input:not([type=range]):not([type=checkbox]):not([type=color]), textarea, select'), mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (at.closest?.('dialog') || document.querySelector('dialog[open]')) return;
-      const does = (f: () => void) => { e.preventDefault(); f(); };
-      if (mod && k === 's') return does(() => (useStudio.getState().saved ? void saveNow() : setOpen('projects')));
-      if (typing) return;
-      const { selected } = useStudio.getState(), layer = selected !== 'page';
-      if (mod && k === 'z') does(e.shiftKey ? redoStep : undoStep);
-      else if (mod && k === 'y') does(redoStep);
-      else if (mod && k === 'd') does(() => layer && duplicate(selected));
-      else if (mod || e.altKey) return;
-      else if (k === '/') does(() => setOpen('tools'));
-      else if ((k === 'delete' || k === 'backspace') && layer) does(() => { if (!useStudio.getState().spot) remove(selected); else if (!removePoint()) say('This needs all the points it has.'); });
-      else if (k === ']' && layer) changeLayers((ls) => nudgeLayer(ls, selected, 1));
-      else if (k === '[' && layer) changeLayers((ls) => nudgeLayer(ls, selected, -1));
-      else if (k === 'escape') { if (useStudio.getState().adding) useStudio.setState({ adding: null }); else select('page'); }
-    };
-    const shut = (e: PointerEvent) => { if (menu.current?.open && !menu.current.contains(e.target as Node)) menu.current.open = false; };
+    Object.assign(parts, { tools: () => setOpen('tools'), projects: () => setOpen('projects'), sheet: () => setOpen('keys'), save: () => { if (useStudio.getState().saved) void saveNow(); else setOpen('projects'); } });
+    const shut = (e: PointerEvent) => { if (menu.current?.open && !menu.current.contains(e.target as Node)) menu.current.open = false; for (const d of document.querySelectorAll<HTMLDetailsElement>('details.snaps[open]')) if (!d.contains(e.target as Node)) d.open = false; };
     // letting go ends a drag, and with it the step of undo
     const up = () => setTimeout(seal);
-    addEventListener('keydown', key); addEventListener('pointerup', up); addEventListener('pointerdown', shut);
-    return () => { removeEventListener('keydown', key); removeEventListener('pointerup', up); removeEventListener('pointerdown', shut); };
+    addEventListener('keydown', onKey); addEventListener('pointerup', up); addEventListener('pointerdown', shut);
+    return () => { removeEventListener('keydown', onKey); removeEventListener('pointerup', up); removeEventListener('pointerdown', shut); };
   }, []);
 
+  const idle = useStudio((s) => s.tool === 'hand');
   const conflicted = saveState === 'conflict';
   return (
     <div className="app" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
@@ -105,8 +93,8 @@ export function App() {
       <Layers onAdd={() => setOpen('tools')} />
       <main>
         <Canvas />
-        {ready && !page.layers.length && <div className="start"><h1>Start a drawing</h1><p>Add a generator to draw lines, then stack modifiers on top to change them.</p>
-          <div className="buttons"><button className="primary" onClick={() => setOpen('tools')}>Browse tools</button><button onClick={() => addTool('flow-field')}>Flow field</button><button onClick={() => addTool('spirograph')}>Spirograph</button><button onClick={pickFile}>Import SVG</button></div></div>}
+        {ready && idle && !page.layers.length && <div className="start"><h1>Start a drawing</h1><p>Add a generator to draw lines, then stack modifiers on top to change them.</p>
+          <div className="buttons"><button className="primary" onClick={() => setOpen('tools')}>Browse tools</button><button onClick={() => addTool('flow-field')}>Flow field</button><button onClick={() => addTool('spirograph')}>Spirograph</button><button onClick={() => setTool('pencil')}>Draw by hand</button><button onClick={pickFile}>Import SVG</button></div></div>}
         <div className="counts" title="As exported. Order the lines with your own optimiser to cut down the travel.">{counts && page.layers.length > 0 && <><span><b>{counts.paths.toLocaleString()}</b> paths</span><span><b>{counts.points.toLocaleString()}</b> points</span><span><b>{counts.lifts.toLocaleString()}</b> pen lifts</span><span><b>{(counts.lengthMm / 1000).toFixed(1)}</b> m of line</span><span className="soft">not optimised</span></>}{stale && <span className="stale" role="status">Stopped: this is the drawing before your last change. <button onClick={() => engine.draw(docNow())}>Draw again</button></span>}</div>
       </main>
       <Inspector />
@@ -114,6 +102,7 @@ export function App() {
       {over && <div className="drop-here">Drop an SVG or a photo</div>}
       {open === 'tools' && <Catalogue onClose={() => setOpen(null)} onImport={pickFile} />}
       {open === 'projects' && <Projects onClose={() => setOpen(null)} replace={(f) => void replace(f)} onNew={() => void replace(() => { startNew(); setOpen(null); })} />}
+      {open === 'keys' && <Shortcuts onClose={() => setOpen(null)} />}
       {ask && <Dialog title={ask.title} onClose={() => setAsk(null)}><p>{ask.text}</p><div className="buttons end"><button onClick={() => setAsk(null)}>Cancel</button>{[...ask.options].reverse().map(([label, f], i, all) => <button key={label} className={i === all.length - 1 ? 'primary' : ''} onClick={() => { setAsk(null); void f(); }}>{label}</button>)}</div></Dialog>}
     </div>
   );

@@ -2,7 +2,7 @@
 
 Line drawings for a pen plotter, made by stacking generators and modifiers. Live at studio.bobsabayesian.io.
 
-A project is a page, a set of pens and a stack of layers. A **generator** draws lines, a **modifier** changes the layer below it (or everything below it), an imported SVG is **artwork**, and a **folder** keeps modifiers to what is inside it. Nothing is baked in: every setting stays editable, and hiding a modifier gives back exactly what was under it.
+A project is a page, a set of pens and a stack of layers. A **generator** draws lines, a **modifier** changes the layer below it (or everything below it), a **drawing** holds shapes made by hand, an imported SVG is **artwork**, and a **folder** keeps modifiers to what is inside it. Nothing is baked in: every setting stays editable, and hiding a modifier gives back exactly what was under it.
 
 ## Tools
 
@@ -20,6 +20,8 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 | Combine | Blend, Stitch, Soft Merge |
 | Warp | Warp, Lens, Polar Wrap, Vortex, Ripples |
 | Cut | Shatter, Knife, Split, Decoder Wheel |
+
+**Drawing by hand.** The toolbar beside the page has Select, Points, Pen, Pencil, Line, Arc, Rectangle, Oval, Polygon, Star and Text. What they draw goes into the chosen Drawing layer, or a new one, and stays editable: curves keep their handles, and a rounded corner keeps its radius when it moves. A Drawing layer can be changed by modifiers and used as a guide like any other. Points snap to shapes, the page and an optional grid; hold Alt to place freely. Press `?` for every shortcut.
 
 **Using another layer.** Some tools take a layer lower in the stack as a guide: a path to follow, a shape to pack, cut round or flow round. Hide the guide to use it without plotting it. A modifier that uses a guide leaves the guide itself unchanged.
 
@@ -56,10 +58,11 @@ npm run build
 | `src/tools` | One object per tool: its settings and a pure, seeded `run`. The settings build the panel, the defaults and the checks. |
 | `src/doc` | The project format, the layer tree and undo |
 | `src/engine` | Draws the stack in a web worker, remembering each layer's result; the newest change wins |
+| `src/draw` | Shapes drawn by hand: turning them into lines, editing, snapping and hit tests |
 | `src/geo` | Geometry. Files copied from the other plotter apps name their source at the top. |
 | `src/import`, `src/export` | SVG in and out |
 | `src/project`, `worker` | Saving: the browser's draft, workspaces and the Cloudflare Worker |
-| `src/ui` | The editor |
+| `src/ui` | The editor. `drawing.ts` holds what the drawing tools do, and `keys.ts` every shortcut. |
 
 To add a tool, write it in `src/tools/generators` or `modifiers` (with a `thumb` if its usual settings make a poor catalogue picture), add it to `src/tools/registry.ts`, and add a test. `test/tools.test.ts` stores a fingerprint of what each tool draws. If one changes, saved projects would change too, so raise the tool's `version` and keep the old behaviour for older layers.
 
