@@ -1,10 +1,13 @@
+import { distanceField, gridStep, outlinesAt } from '../../geo/field';
 import { hatch } from '../../geo/hatch';
 import { assertSize, boundsOf, circlePts, clipPath, drawn, lengthOf, totalLength, walkLine, type Path, type XY } from '../../geo/paths';
 import { mulberry32 } from '../../geo/random';
-import { region } from '../../geo/region';
+import { keepWhere } from '../../geo/pieces';
+import { locate, region } from '../../geo/region';
+import { enclosed } from '../../geo/regions';
 import { simplifyXY } from '../../geo/simplify';
 import { waveValue, type WaveForm } from '../../geo/waveform';
-import { choice, deg, mm, modifier, num, pen, toggle } from '../contract';
+import { choice, deg, mm, modifier, num, pen, points, toggle } from '../contract';
 
 const styles = [['sine', 'Waves'], ['triangle', 'Zigzag'], ['saw', 'Sawtooth'], ['square', 'Steps'], ['loops', 'Loops'], ['rough', 'Rough'], ['dashes', 'Dashes'], ['parallel', 'Parallel lines'], ['ribbon', 'Tapered ribbon']] as const;
 type Style = (typeof styles)[number][0];
@@ -29,6 +32,7 @@ export const lineModifier = modifier({
     count: num('Lines', 3, 1, 40, 1, undefined, { when: (p) => p.style === 'parallel' }), apart: mm('Apart', 1, 0.05, 50, 0.05, { when: (p) => p.style === 'parallel' }),
     width: mm('Width', 3, 0, 100, 0.1, { when: (p) => p.style === 'ribbon' }),
   },
+  thumb: { params: { amplitude: 3, wavelength: 8 } },
   run(paths, p, { seed }): Path[] {
     if (wavy(p.style) && p.amplitude === 0) return paths;
     if (p.style === 'ribbon' && p.width === 0) return paths;
@@ -111,31 +115,45 @@ function ribbon(q: Path, width: number): Path {
 
 export const fill = modifier({
   id: 'fill', version: 1, name: 'Fill', category: 'Lines', seeded: true,
-  description: 'Shades closed shapes with lines a pen can draw.', keywords: 'hatch shade solid crosshatch dots',
+  description: 'Shades closed shapes, or the areas between lines, with strokes a pen can draw.', keywords: 'hatch shade solid crosshatch dots concentric fade gradient bucket',
   params: {
-    pattern: choice('Pattern', 'lines', [['lines', 'Lines'], ['cross', 'Crosshatch'], ['waves', 'Waves'], ['dots', 'Dots']]),
+    pattern: choice('Pattern', 'lines', [['lines', 'Lines'], ['cross', 'Crosshatch'], ['waves', 'Waves'], ['dots', 'Dots'], ['rings', 'Rings, following the outline']]),
     spacing: mm('Spacing', 1.2, 0.1, 50, 0.05), angle: deg('Angle', 45, -90, 90), vary: deg('Vary the angle', 0, 0, 90, 1, { hint: 'Each shape gets its own, up to this much either way' }),
-    rule: choice('Overlapping shapes', 'each', [['each', 'Fill each'], ['odd', 'Leave overlaps empty']]),
-    share: num('Shapes to fill', 100, 0, 100, 1, '%'), outline: toggle('Keep the outlines', true), pen: pen('Fill pen', 0),
+    find: choice('Fill', 'closed', [['closed', 'Closed shapes'], ['areas', 'Areas between any lines']]),
+    rule: choice('Overlapping shapes', 'each', [['each', 'Fill each'], ['odd', 'Leave overlaps empty']], { when: (p) => p.find === 'closed' }),
+    only: points('Only the areas holding', [], { hint: 'With no points, every area is filled' }),
+    share: num('Shapes to fill', 100, 0, 100, 1, '%'), fade: num('Fade out', 0, 0, 100, 1, '%', { hint: 'Across each area, by leaving out more and more' }), fadeAngle: deg('Fade towards', 90, -180, 180, 5, { when: (p) => p.fade !== 0 }),
+    outline: toggle('Keep the outlines', true), pen: pen('Fill pen', 0),
   },
-  run(paths, p, { random }): Path[] {
+  thumb: { params: { spacing: 3 }, on: 'circle-packing' },
+  run(paths, p, { random, centre }): Path[] {
     const shapes = new Map<number | string, XY[][]>();
-    paths.forEach((q, i) => {
+    if (p.find === 'areas') enclosed(paths).forEach((s, i) => shapes.set(i, s));
+    else paths.forEach((q, i) => {
       if (!q.closed || q.pts.length < 3) return;
       const key = p.rule === 'odd' ? 'all' : (q.group ?? `p${i}`), at = shapes.get(key);
       if (at) at.push(q.pts); else shapes.set(key, [q.pts]);
     });
+    if (p.only.length) {
+      const spots = p.only.map(([x, y]): XY => [centre[0] + x, centre[1] + y]);
+      for (const [k, polys] of shapes) { const r = region(polys, true); if (!spots.some(([x, y]) => locate(r, x, y) !== 'out')) shapes.delete(k); }
+    }
     const rand = random(), made: Path[] = [];
     const line = (pts: XY[]): Path => ({ pts, closed: false, pen: p.pen });
-    let points = 0;
+    let count = 0;
     for (const polys of shapes.values()) {
       const lucky = rand() * 100 < p.share, angle = p.angle + (rand() * 2 - 1) * p.vary;
       if (!lucky) continue;
       const b = boundsOf([{ pts: polys.flat(), closed: true, pen: '' }])!;
-      points += ((b.x1 - b.x0) * (b.y1 - b.y0)) / (p.spacing * p.spacing) / (p.pattern === 'dots' ? 0.15 : 50);
-      assertSize(points);
+      count += ((b.x1 - b.x0) * (b.y1 - b.y0)) / (p.spacing * p.spacing) / (p.pattern === 'dots' ? 0.15 : 50);
+      assertSize(count);
       const before = made.length;
-      if (p.pattern === 'waves') {
+      if (p.pattern === 'rings') {
+        // half a spacing in from the edge, then on inwards until nothing is left
+        const q = { x0: b.x0 - 1, y0: b.y0 - 1, x1: b.x1 + 1, y1: b.y1 + 1 }, f = distanceField([polys], q, gridStep(q, Math.max(0.05, Math.min(0.4, p.spacing / 4)), 120_000));
+        const deepest = f.d.reduce((m, v) => Math.min(m, v), 0);
+        for (let d = p.spacing / 2; d < -deepest; d += p.spacing) for (const s of outlinesAt(f, f.d, -d)) for (const pts of s) made.push({ pts, closed: true, pen: p.pen });
+      } else if (p.pattern === 'waves') {
         const r = region(polys, true), a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
         const reach = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 + p.spacing, length = p.spacing * 6, n = Math.ceil((2 * reach) / (length / 16));
         for (let v = -Math.ceil(reach / p.spacing) * p.spacing; v <= reach; v += p.spacing) {
@@ -152,7 +170,13 @@ export const fill = modifier({
           if (p.pattern === 'cross') for (const row of hatch(polys, true, p.spacing, angle + 90)) made.push(line(row));
         }
       }
-      points += made.slice(before).reduce((n, q) => n + q.pts.length, 0);
+      if (p.fade > 0) {
+        // every stroke has a rank, spread evenly; it runs only where the shade left is above it
+        const a = (p.fadeAngle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), along = polys.flat().map(([x, y]) => x * c + y * s), lo = along.reduce((m, v) => Math.min(m, v), Infinity), hi = along.reduce((m, v) => Math.max(m, v), -Infinity);
+        const left = ([x, y]: XY) => 1 - (p.fade / 100) * Math.max(0, Math.min(1, (x * c + y * s - lo) / (hi - lo || 1))), rank = (k: number) => ((k + 1) * 0.6180339887) % 1, mine = made.splice(before);
+        if (p.pattern === 'dots') made.push(...mine.filter((q, k) => left(q.pts[0]!) > rank(k))); else made.push(...keepWhere(mine, (at, k) => left(at) > rank(k), 1));
+      }
+      count += made.slice(before).reduce((n, q) => n + q.pts.length, 0);
     }
     return p.outline ? [...paths, ...made] : [...paths.filter((q) => !q.closed), ...made];
   },

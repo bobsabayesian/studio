@@ -18,7 +18,7 @@ export interface Page { id: string; widthMm: number; heightMm: number; marginMm:
 export interface Doc { format: 'studio'; version: 1; name: string; pens: Pen[]; pages: Page[] }
 
 /** Imported artwork, kept apart from the document (it can be large and never changes) under a hash of its content. */
-export interface Art { widthMm: number; heightMm: number; shapes: ArtShape[] }
+export interface Art { widthMm: number; heightMm: number; shapes: ArtShape[]; /** a photo a tool reads tones from: one byte a pixel, 0 black, in base64. It has no shapes. */ picture?: { w: number; h: number; data: string } }
 /** Path data in mm, with absolute M, L, C and Z only. A filled shape's sub-paths belong together, so holes stay holes. */
 export interface ArtShape { d: string; color: string; fill: boolean; evenOdd?: boolean }
 export type Arts = Record<string, Art>;

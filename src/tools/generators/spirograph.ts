@@ -20,6 +20,7 @@ export const spirograph = generator({
     shrink: num('Size of each next', 100, 50, 150, 0.5, '%', { when: (p) => p.copies !== 1 }),
     pen: pen(),
   },
+  thumb: { params: { size: 110 } },
   run(p, { centre }): Path[] {
     const ring = Math.round(p.ring), gear = Math.round(p.gear), out = p.side === 'outside';
     if (!out && gear >= ring) throw new ToolError('A gear inside the ring must have fewer teeth than the ring.');

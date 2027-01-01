@@ -1,14 +1,26 @@
 # Studio
 
-Line drawings for a pen plotter, made by stacking generators and modifiers. For studio.bobsabayesian.io; not deployed yet.
+Line drawings for a pen plotter, made by stacking generators and modifiers. Live at studio.bobsabayesian.io.
 
 A project is a page, a set of pens and a stack of layers. A **generator** draws lines, a **modifier** changes the layer below it (or everything below it), an imported SVG is **artwork**, and a **folder** keeps modifiers to what is inside it. Nothing is baked in: every setting stays editable, and hiding a modifier gives back exactly what was under it.
 
 ## Tools
 
-| Generators | Modifiers |
+**Generators:** Spirograph, Orbital Weave, Moiré Curtain, Flow Field, Truchet Tiles, Circle Packing
+
+| Modifiers | |
 |---|---|
-| Spirograph, Orbital Weave, Moiré Curtain, Flow Field, Truchet Tiles, Circle Packing | Linear, Radial, Mirror, Line Modifier, Fill, Lens, Polar Wrap, Shatter |
+| Repeat | Linear, Radial, Spiral, Mirror, Kaleidoscope, Duplicator, Follow Path, Pack into Shape, Seamless Tile |
+| Lines | Line Modifier, Fill, Recolor, Line Filter, Distress, Image Overlay |
+| Combine | Blend, Stitch, Soft Merge |
+| Warp | Warp, Lens, Polar Wrap, Vortex, Ripples |
+| Cut | Shatter, Knife, Split, Decoder Wheel |
+
+**Using another layer.** Some tools take a layer lower in the stack as a guide: a path to follow, a shape to pack, cut round or flow round. Hide the guide to use it without plotting it. A modifier that uses a guide leaves the guide itself unchanged.
+
+**Points.** Tools such as Knife and Warp have handles on the drawing. *Add points* turns clicks into points, and Delete removes the one last touched. With Fill set to *Areas between any lines*, points choose which areas are filled.
+
+**Photos.** Image Overlay takes a JPEG, PNG or WebP. Only its grey tones are kept, at most 640 px on the longer side.
 
 ## Run it
 
@@ -24,6 +36,7 @@ npm run build
 ## Files
 
 - **SVG:** true size in mm, one Inkscape layer for each pen, labelled like `Pen 1: Black (0.3 mm)`, which plotter-utils reads. The project is inside the file, so importing it can open it again. Lines are *not* put in an efficient order; do that afterwards. The counts under the drawing describe the file as exported.
+- **One tile:** with a Seamless Tile layer, the export menu also gives a single tile at its own size.
 - **PNG:** 300 dpi, or less for very large pages.
 - **Import:** paths, basic shapes, `use`, nested transforms and holes. Text and pictures are left out, and the app says so.
 
@@ -39,7 +52,7 @@ npm run build
 | `src/project`, `worker` | Saving: the browser's draft, workspaces and the Cloudflare Worker |
 | `src/ui` | The editor |
 
-To add a tool, write it in `src/tools/generators` or `modifiers`, add it to `src/tools/registry.ts`, and add a test. `test/tools.test.ts` stores a fingerprint of what each tool draws. If one changes, saved projects would change too, so raise the tool's `version` and keep the old behaviour for older layers.
+To add a tool, write it in `src/tools/generators` or `modifiers` (with a `thumb` if its usual settings make a poor catalogue picture), add it to `src/tools/registry.ts`, and add a test. `test/tools.test.ts` stores a fingerprint of what each tool draws. If one changes, saved projects would change too, so raise the tool's `version` and keep the old behaviour for older layers.
 
 ## Saving
 

@@ -1,6 +1,8 @@
 import type { Art, Arts, Doc } from '../doc/types';
 import { allLayers } from '../doc/tree';
 import { cleanArt } from '../import/svg';
+import type { ImageRef } from '../tools/contract';
+import { toolById } from '../tools/registry';
 
 export interface Listed { id: string; name: string; savedAt: string }
 export class SaveError extends Error { constructor(message: string, readonly kind: 'conflict' | 'gone' | 'offline' | 'refused') { super(message); } }
@@ -15,7 +17,12 @@ async function ask(f: Fetch, path: string, init?: RequestInit): Promise<Response
 }
 const JSON_TYPE = { 'content-type': 'application/json' };
 
-export const artIds = (doc: Doc): string[] => [...new Set(doc.pages.flatMap((p) => allLayers(p.layers)).flatMap((l) => (l.kind === 'art' ? [l.artId] : [])))];
+/** The stored files a project needs: imported artwork, and pictures among tools' settings. */
+export const artIds = (doc: Doc): string[] => [...new Set(doc.pages.flatMap((p) => allLayers(p.layers)).flatMap((l) => {
+  if (l.kind === 'art') return [l.artId];
+  if (l.kind === 'folder') return [];
+  return Object.entries(toolById(l.tool)?.params ?? {}).flatMap(([k, p]) => { const id = p.type === 'image' ? (l.params[k] as ImageRef | undefined)?.artId : undefined; return id ? [id] : []; });
+}))];
 export const listSaved = async (ws: string, f: Fetch = fetch): Promise<Listed[]> => ((await (await ask(f, ws)).json()) as { projects: Listed[] }).projects;
 export const deleteSaved = async (ws: string, id: string, f: Fetch = fetch): Promise<void> => { await ask(f, `${ws}/${id}`, { method: 'DELETE' }); };
 

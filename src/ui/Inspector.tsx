@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MAX_PAGE_MM, MIN_PAGE_MM, newId, PAPERS, type ArtLayer, type Doc, type GeneratorLayer, type Layer, type Pen, type Placement } from '../doc/types';
 import { COMMON_PENS, fetchStorePens, LOGIN, widthsOf, type StoreAnswer } from '../project/pens';
+import { mapParams } from '../doc/tree';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
 import { NumberField, PairField, ParamField, PenSelect, Row } from './Fields';
@@ -26,7 +27,7 @@ export function Inspector() {
         const values = cleanValues(tool.params, layer.params, doc.pens) as Record<string, unknown>;
         return (
           <div className="group">
-            {Object.entries(tool.params).map(([k, p]) => (!p.when || p.when(values) ? <ParamField key={k} p={p} value={values[k]} onChange={(v) => setParam(layer.id, k, v)} /> : null))}
+            {Object.entries(tool.params).map(([k, p]) => (!p.when || p.when(values) ? <ParamField key={k} p={p} name={k} layer={layer.id} value={values[k]} onChange={(v) => setParam(layer.id, k, v)} /> : null))}
             {tool.seeded && <div className="row"><span className="row-label" title="The same number always gives the same drawing">Seed</span><div className="row-value"><SeedField value={layer.seed} onChange={(seed) => changeLayer(layer.id, (q) => ({ ...q, seed }) as typeof layer, 'seed')} /></div></div>}
           </div>
         );
@@ -136,6 +137,6 @@ function Pens() {
 export function removePen(d: Doc, id: string): Doc {
   const pens = d.pens.filter((p) => p.id !== id), to = pens[0]!.id;
   const swap = (v: Record<string, unknown>) => Object.fromEntries(Object.entries(v).map(([k, q]) => [k, q === id ? to : q]));
-  const fix = (l: Layer): Layer => (l.kind === 'folder' ? { ...l, children: l.children.map(fix) } : l.kind === 'art' ? { ...l, pens: swap(l.pens) as Record<string, string> } : { ...l, params: swap(l.params) });
+  const fix = (l: Layer): Layer => (l.kind === 'folder' ? { ...l, children: l.children.map(fix) } : l.kind === 'art' ? { ...l, pens: swap(l.pens) as Record<string, string> } : mapParams(l, (v, q) => (q.type === 'pen' && v === id ? to : v)));
   return { ...d, pens, pages: d.pages.map((p) => ({ ...p, layers: p.layers.map(fix) })) };
 }

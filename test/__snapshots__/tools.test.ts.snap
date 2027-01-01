@@ -1,12 +1,30 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`every tool > blend draws what it always has 1`] = `"1:v9fn28tt9o"`;
+
 exports[`every tool > circle-packing draws what it always has 1`] = `"1:wf1bkk6xul"`;
+
+exports[`every tool > decoder-wheel draws what it always has 1`] = `"1:78wdt9osn4"`;
+
+exports[`every tool > distress draws what it always has 1`] = `"1:1z4mjeebrlr"`;
+
+exports[`every tool > duplicator draws what it always has 1`] = `"1:17o6i0cxlj5"`;
 
 exports[`every tool > fill draws what it always has 1`] = `"1:1jbd4swala4"`;
 
 exports[`every tool > flow-field draws what it always has 1`] = `"1:24ydh293xw7"`;
 
+exports[`every tool > follow-path draws what it always has 1`] = `"1:1coafs8t1bf"`;
+
+exports[`every tool > image-overlay draws what it always has 1`] = `"1:lv8kgogbc0"`;
+
+exports[`every tool > kaleidoscope draws what it always has 1`] = `"1:1v3dgmum5wx"`;
+
+exports[`every tool > knife draws what it always has 1`] = `"1:p2yp19kl3o"`;
+
 exports[`every tool > lens draws what it always has 1`] = `"1:1f0keasl26u"`;
+
+exports[`every tool > line-filter draws what it always has 1`] = `"1:5qfv6m4uj9"`;
 
 exports[`every tool > line-modifier draws what it always has 1`] = `"1:eq2uqkxgl3"`;
 
@@ -18,12 +36,32 @@ exports[`every tool > moire-curtain draws what it always has 1`] = `"1:1avz4n8oz
 
 exports[`every tool > orbital-weave draws what it always has 1`] = `"1:yj3lwwof09"`;
 
+exports[`every tool > pack-shape draws what it always has 1`] = `"1:z6z59l9x4a"`;
+
 exports[`every tool > polar-wrap draws what it always has 1`] = `"1:2ef1c25llsp"`;
 
 exports[`every tool > radial draws what it always has 1`] = `"1:wyacvu4vwt"`;
 
+exports[`every tool > recolor draws what it always has 1`] = `"1:95417jloru"`;
+
+exports[`every tool > ripples draws what it always has 1`] = `"1:26qk70bk7yl"`;
+
+exports[`every tool > seamless-tile draws what it always has 1`] = `"1:df6670rrdk"`;
+
 exports[`every tool > shatter draws what it always has 1`] = `"1:x2cpc4803k"`;
+
+exports[`every tool > soft-merge draws what it always has 1`] = `"1:1bx39j3btdj"`;
+
+exports[`every tool > spiral draws what it always has 1`] = `"1:2eii5j4btmb"`;
 
 exports[`every tool > spirograph draws what it always has 1`] = `"1:pbpr8gxrg5"`;
 
+exports[`every tool > split draws what it always has 1`] = `"1:243qfnzu7v4"`;
+
+exports[`every tool > stitch draws what it always has 1`] = `"1:duvqf2nw0p"`;
+
 exports[`every tool > truchet draws what it always has 1`] = `"1:266baktd4qt"`;
+
+exports[`every tool > vortex draws what it always has 1`] = `"1:28mt098o7gh"`;
+
+exports[`every tool > warp draws what it always has 1`] = `"1:1m3tg5f9m69"`;

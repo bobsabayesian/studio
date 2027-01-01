@@ -15,10 +15,18 @@ export interface ToggleParam extends Common { type: 'toggle'; default: boolean }
 export interface PenParam extends Common { type: 'pen'; default: number }
 /** a place on the page, mm from its centre, dragged on the drawing */
 export interface PointParam extends Common { type: 'point'; default: XY }
-export type Param = NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam;
+/** another layer, lower in the stack, whose lines the tool uses: read them with ctx.layer(). Kept as its id, '' for none */
+export interface LayerParam extends Common { type: 'layer'; /** what is used when no layer is chosen */ none: string }
+/** several places, dragged on the drawing. With `rest`, there is always one for each resting place, and its value is how far it was moved */
+export interface PointsParam extends Common { type: 'points'; default: XY[]; min: number; max: number; /** joined up in order: a new one goes into the nearest stretch */ line?: boolean; rest?: (frame: { w: number; h: number }) => XY[] }
+/** a picture, kept beside the artwork: read it with ctx.image() */
+export interface ImageParam extends Common { type: 'image'; none: string }
+/** `artId` is the name the server looks for when it clears away files no project uses */
+export type ImageRef = { artId: string } | null;
+export type Param = NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam | LayerParam | PointsParam | ImageParam;
 export type Params = Record<string, Param>;
 
-type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : never;
+type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : P extends LayerParam ? string : P extends PointsParam ? XY[] : P extends ImageParam ? ImageRef : never;
 export type Values<P extends Params> = { [K in keyof P]: ValueOf<P[K]> };
 
 export const num = (label: string, def: number, min: number, max: number, step = 1, unit?: NumberParam['unit'], more: Partial<NumberParam> = {}): NumberParam => ({ type: 'number', label, default: def, min, max, step, ...(unit ? { unit } : {}), ...more });
@@ -29,6 +37,13 @@ export const toggle = (label: string, def: boolean, more: Partial<Common> = {}):
 export const pen = (label = 'Pen', def = 0, more: Partial<Common> = {}): PenParam => ({ type: 'pen', label, default: def, ...more });
 export const point = (label: string, def: XY = [0, 0], more: Partial<Common> = {}): PointParam => ({ type: 'point', label, default: def, ...more });
 
+export const layer = (label: string, none: string, more: Partial<Common> = {}): LayerParam => ({ type: 'layer', label, none, ...more });
+export const points = (label: string, def: XY[], more: Partial<PointsParam> = {}): PointsParam => ({ type: 'points', label, default: def, min: 0, max: 200, ...more });
+export const image = (label: string, none: string, more: Partial<Common> = {}): ImageParam => ({ type: 'image', label, none, ...more });
+
+/** A picture's darkness at a place on it, 0 white to 1 black; u and v run from 0 to 1 across and down. */
+export interface Picture { aspect: number; dark(u: number, v: number): number }
+
 export interface Ctx {
   seed: number;
   /** a new repeatable stream of numbers from the seed; `salt` gives an unrelated one */
@@ -38,9 +53,15 @@ export interface Ctx {
   box: Bounds;
   /** the middle of the page, where points are measured from */
   centre: XY;
+  /** the ids of the document's pens, in rack order */
+  pens: readonly string[];
+  /** the lines of a chosen layer, or null when none is chosen */
+  layer(id: string): Path[] | null;
+  /** a chosen picture, or null when none is chosen */
+  image(ref: ImageRef): Picture | null;
 }
 
-export const CATEGORIES = ['Curves', 'Patterns', 'Repeat', 'Lines', 'Warp', 'Cut'] as const;
+export const CATEGORIES = ['Curves', 'Patterns', 'Repeat', 'Lines', 'Combine', 'Warp', 'Cut'] as const;
 interface ToolBase<P extends Params> {
   id: string;
   /** goes up when the same settings start to give different lines */
@@ -54,7 +75,9 @@ interface ToolBase<P extends Params> {
   seeded: boolean;
   params: P;
   /** shapes to show on the drawing while the layer is selected, mm from the page's centre */
-  guide?: (p: Values<P>) => { circle?: { at: XY; r: number }; axes?: { at: XY; deg: number }[] };
+  guide?: (p: Values<P>) => { circle?: { at: XY; r: number }; axes?: { at: XY; deg: number }[]; line?: XY[]; box?: { at: XY; w: number; h: number } };
+  /** settings that make a clear small picture for the catalogue; a modifier's changes the drawing of the tool `on` */
+  thumb?: { params?: Record<string, unknown>; on?: string; onParams?: Record<string, unknown>; onScale?: number };
 }
 export interface Generator<P extends Params = Params> extends ToolBase<P> { kind: 'generator'; run(p: Values<P>, ctx: Ctx): Path[] }
 export interface Modifier<P extends Params = Params> extends ToolBase<P> { kind: 'modifier'; run(paths: Path[], p: Values<P>, ctx: Ctx): Path[] }
@@ -62,6 +85,8 @@ export type Tool = Generator | Modifier;
 
 export const generator = <P extends Params>(t: Omit<Generator<P>, 'kind'>): Generator => ({ kind: 'generator', ...t }) as unknown as Generator;
 export const modifier = <P extends Params>(t: Omit<Modifier<P>, 'kind'>): Modifier => ({ kind: 'modifier', ...t }) as unknown as Modifier;
+
+const isPoint = (v: unknown): v is XY => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e5);
 
 /** Settings made safe: anything missing, of the wrong kind or out of range becomes something the tool can use. */
 export function cleanValues(params: Params, raw: unknown, pens: readonly { id: string }[]): Values<Params> {
@@ -74,7 +99,10 @@ export function cleanValues(params: Params, raw: unknown, pens: readonly { id: s
       case 'choice': out[key] = p.options.some(([o]) => o === v) ? v : p.default; break;
       case 'toggle': out[key] = typeof v === 'boolean' ? v : p.default; break;
       case 'pen': out[key] = pens.some((q) => q.id === v) ? v : (pens[p.default % Math.max(1, pens.length)]?.id ?? ''); break;
-      case 'point': out[key] = Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e5) ? v : p.default; break;
+      case 'point': out[key] = isPoint(v) ? v : p.default; break;
+      case 'points': { const q = Array.isArray(v) ? v.filter(isPoint).slice(0, p.max) : []; out[key] = Array.isArray(v) && q.length >= p.min && (!p.rest || q.length === p.default.length) ? q : p.default; break; }
+      case 'layer': out[key] = typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : ''; break;
+      case 'image': { const id = (v as ImageRef | undefined)?.artId; out[key] = typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? { artId: id } : null; break; }
     }
   }
   return out as Values<Params>;

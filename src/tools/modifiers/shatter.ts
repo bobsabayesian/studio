@@ -72,6 +72,7 @@ export const shatter = modifier({
     turn: deg('Turn', 7, 0, 180), size: num('Vary the size', 5, 0, 80, 1, '%'),
     guide: toggle('Draw the breaks', false), guidePen: pen('Break pen', 1, { when: (p) => !!p.guide }), at: point('Point of impact'),
   },
+  thumb: { on: 'truchet', onParams: { cols: 10, rows: 10 } },
   run(paths, p, { centre, random }): Path[] {
     const found = boundsOf(paths);
     if (!found) return [];

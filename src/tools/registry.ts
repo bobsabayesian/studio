@@ -5,15 +5,23 @@ import { moireCurtain } from './generators/moire';
 import { spirograph } from './generators/spirograph';
 import { truchet } from './generators/truchet';
 import { orbitalWeave } from './generators/weave';
+import { duplicator, followPath, kaleidoscope, packShape, seamlessTile, spiral } from './modifiers/arrange';
+import { blend, softMerge, stitch } from './modifiers/combine';
+import { decoderWheel, knife, split } from './modifiers/cuts';
 import { fill, lineModifier } from './modifiers/lines';
 import { linear, mirror, radial } from './modifiers/repeat';
+import { distress, imageOverlay, lineFilter, recolor } from './modifiers/select';
 import { shatter } from './modifiers/shatter';
-import { lens, polarWrap } from './modifiers/warp';
+import { lens, polarWrap, ripples, vortex, warp } from './modifiers/warp';
 
 /** Every tool, once. The menus, the search and the settings panels are all made from this list. */
 export const TOOLS: readonly Tool[] = [
   spirograph, orbitalWeave, flowField, moireCurtain, truchet, circlePacking,
-  linear, radial, mirror, lineModifier, fill, lens, polarWrap, shatter,
+  linear, radial, spiral, mirror, kaleidoscope, duplicator, followPath, packShape, seamlessTile,
+  lineModifier, fill, recolor, lineFilter, distress, imageOverlay,
+  blend, stitch, softMerge,
+  warp, lens, polarWrap, vortex, ripples,
+  shatter, knife, split, decoderWheel,
 ];
 const byId = new Map(TOOLS.map((t) => [t.id, t]));
 export const toolById = (id: string): Tool | undefined => byId.get(id);

@@ -64,6 +64,11 @@ describe('projects', () => {
     await call(s, 'PUT', `${WS}/${ID}`, doc('One', HASH2), { 'if-match': v });
     expect((await call(s, 'GET', `${WS}/${ID}/art/${HASH}`)).status).toBe(404); expect(await (await call(s, 'GET', `${WS}/${ID}/art/${HASH2}`)).json()).toEqual({ a: 2 });
   });
+  it('so are pictures that tools use', async () => {
+    const s = memory(), d = { format: 'studio', name: 'P', pages: [{ layers: [{ kind: 'modifier', params: { picture: { artId: HASH } } }] }] }, v = (await call(s, 'PUT', `${WS}/${ID}`, d, NEW)).headers.get('etag')!;
+    await call(s, 'PUT', `${WS}/${ID}/art/${HASH}`, { a: 1 }); await call(s, 'PUT', `${WS}/${ID}`, { ...d, name: 'Q' }, { 'if-match': v });
+    expect((await call(s, 'GET', `${WS}/${ID}/art/${HASH}`)).status).toBe(200);
+  });
   it('refuses bad addresses, content and sizes', async () => {
     const s = memory(), status = async (...a: Parameters<typeof call> extends [unknown, ...infer R] ? R : never) => (await call(s, ...a)).status;
     expect(await status('GET', 'nope')).toBe(400); expect(await status('GET', '%E0%A4%A')).toBe(400); expect(await status('GET', `${WS}/..%2f..`)).toBe(400); expect(await status('GET', `${WS}/${ID}/art/x`)).toBe(400);
