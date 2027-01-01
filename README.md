@@ -6,7 +6,12 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 
 ## Tools
 
-**Generators:** Spirograph, Orbital Weave, Moiré Curtain, Flow Field, Truchet Tiles, Circle Packing
+| Generators | |
+|---|---|
+| Curves | Spirograph, Orbital Weave, Flow Field, Light Ray Trace, Contour Bloom, Ribbon Fold, Gravity Well, Organic Fronds, Fractal Atlas |
+| Patterns | Moiré Curtain, Truchet Tiles, Circle Packing, Pattern Maker, Cellular Mosaic, Pebble Garden, Pixel Drift, Cellular Automata |
+| Tiles | Aperiodic Tiles (Penrose, Ammann-Beenker, Spectre), Rosette Tiles |
+| Layouts | Text Sequence, Data, Technical Layout, Signal Flow, Control Panel, Double Take |
 
 | Modifiers | |
 |---|---|
@@ -20,6 +25,10 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 
 **Points.** Tools such as Knife and Warp have handles on the drawing. *Add points* turns clicks into points, and Delete removes the one last touched. With Fill set to *Areas between any lines*, points choose which areas are filled.
 
+**Tables.** Data takes rows pasted from a spreadsheet, or a CSV, TSV or text file. Commas, semicolons and tabs all work, and so do decimal commas.
+
+**Lettering.** Words are drawn with single strokes, in the Hershey fonts.
+
 **Photos.** Image Overlay takes a JPEG, PNG or WebP. Only its grey tones are kept, at most 640 px on the longer side.
 
 ## Run it
@@ -31,7 +40,7 @@ npm test
 npm run build
 ```
 
-`SHEET=/tmp/sheet.svg npx vitest run --config scripts/sheet.config.ts sheet` draws every tool on one contact sheet.
+`SHEET=/tmp/sheet.svg npx vitest run --config scripts/sheet.config.ts sheet` draws every tool on one contact sheet. Add `NEW=1` for the milestone 2 generators in many settings.
 
 ## Files
 

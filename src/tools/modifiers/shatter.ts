@@ -1,22 +1,9 @@
 import { assertSize, boundsOf, clipPath, transformPaths, multiply, translate, turnAbout, type Bounds, type Path, type XY } from '../../geo/paths';
+import { area, centroid, halfPlane, inset, rect } from '../../geo/polygon';
 import { region } from '../../geo/region';
 import { choice, deg, mm, modifier, num, pen, point, toggle } from '../contract';
 
 type Rand = () => number;
-const area = (q: XY[]) => q.reduce((n, [x, y], i) => { const [u, v] = q[(i + 1) % q.length]!; return n + (x * v - u * y) / 2; }, 0);
-const centroid = (q: XY[]): XY => { const n = q.length; return [q.reduce((s, v) => s + v[0], 0) / n, q.reduce((s, v) => s + v[1], 0) / n]; };
-
-/** The part of a convex polygon on the side of a line where n·p <= d. */
-function halfPlane(poly: XY[], nx: number, ny: number, d: number): XY[] {
-  const out: XY[] = [];
-  poly.forEach((a, i) => {
-    const b = poly[(i + 1) % poly.length]!, da = a[0] * nx + a[1] * ny - d, db = b[0] * nx + b[1] * ny - d;
-    if (da <= 0) out.push(a);
-    if ((da < 0 && db > 0) || (da > 0 && db < 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-  });
-  return out.length >= 3 ? out : [];
-}
-const rect = (b: Bounds): XY[] => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
 
 function voronoi(b: Bounds, n: number, vary: number, r: Rand): XY[][] {
   // sites on a jittered grid: even cells with no variation, wild ones with a lot
@@ -51,17 +38,6 @@ function splits(b: Bounds, n: number, vary: number, facets: boolean, r: Rand): X
   }
   return pieces;
 }
-/** The piece with `d` taken off all round; empty when nothing would be left. */
-function inset(poly: XY[], d: number): XY[] {
-  if (d <= 0) return poly;
-  const s = Math.sign(area(poly)) || 1, n = poly.length;
-  const edges = poly.map((a, i) => { const b = poly[(i + 1) % n]!, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = (s * -(b[1] - a[1])) / l, ny = (s * (b[0] - a[0])) / l; return { nx, ny, c: a[0] * nx + a[1] * ny + d }; });
-  const out = edges.map((e, i): XY => { const p = edges[(i + n - 1) % n]!, det = p.nx * e.ny - p.ny * e.nx; return Math.abs(det) < 1e-9 ? [poly[i]![0] + e.nx * d, poly[i]![1] + e.ny * d] : [(p.c * e.ny - e.c * p.ny) / det, (p.nx * e.c - e.nx * p.c) / det]; });
-  // turned inside out, or an edge running backwards: the piece was thinner than the gap
-  const back = out.some((a, i) => { const b = out[(i + 1) % n]!, p = poly[i]!, q = poly[(i + 1) % n]!; return (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]) < 0; });
-  return back || Math.sign(area(out)) !== s ? [] : out;
-}
-
 export const shatter = modifier({
   id: 'shatter', version: 1, name: 'Shatter', category: 'Cut', seeded: true,
   description: 'Breaks the drawing into fragments and lets them drift apart.', keywords: 'glass break voronoi crack pieces explode',

@@ -5,6 +5,18 @@ import { moireCurtain } from './generators/moire';
 import { spirograph } from './generators/spirograph';
 import { truchet } from './generators/truchet';
 import { orbitalWeave } from './generators/weave';
+import { contourBloom, gravityWell, ribbonFold } from './generators/curves';
+import { dataChart } from './generators/data';
+import { doubleTake } from './generators/doubletake';
+import { fractalAtlas } from './generators/fractals';
+import { organicFronds } from './generators/fronds';
+import { controlPanel } from './generators/panel';
+import { cellularAutomata, cellularMosaic, patternMaker, pebbleGarden, pixelDrift } from './generators/patterns';
+import { lightRays } from './generators/rays';
+import { textSequence } from './generators/sequence';
+import { signalFlow } from './generators/signal';
+import { technicalLayout } from './generators/technical';
+import { aperiodicTiles, rosetteTiles } from './generators/tilings';
 import { duplicator, followPath, kaleidoscope, packShape, seamlessTile, spiral } from './modifiers/arrange';
 import { blend, softMerge, stitch } from './modifiers/combine';
 import { decoderWheel, knife, split } from './modifiers/cuts';
@@ -16,7 +28,10 @@ import { lens, polarWrap, ripples, vortex, warp } from './modifiers/warp';
 
 /** Every tool, once. The menus, the search and the settings panels are all made from this list. */
 export const TOOLS: readonly Tool[] = [
-  spirograph, orbitalWeave, flowField, moireCurtain, truchet, circlePacking,
+  spirograph, orbitalWeave, flowField, lightRays, contourBloom, ribbonFold, gravityWell, organicFronds, fractalAtlas,
+  moireCurtain, truchet, circlePacking, patternMaker, cellularMosaic, pebbleGarden, pixelDrift, cellularAutomata,
+  aperiodicTiles, rosetteTiles,
+  textSequence, dataChart, technicalLayout, signalFlow, controlPanel, doubleTake,
   linear, radial, spiral, mirror, kaleidoscope, duplicator, followPath, packShape, seamlessTile,
   lineModifier, fill, recolor, lineFilter, distress, imageOverlay,
   blend, stitch, softMerge,

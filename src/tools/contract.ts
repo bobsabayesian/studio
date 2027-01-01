@@ -8,7 +8,7 @@
 import type { Bounds, Path, XY } from '../geo/paths';
 
 interface Common { label: string; hint?: string; /** shown only when this is true of the other settings */ when?: (p: Record<string, unknown>) => boolean }
-export interface NumberParam extends Common { type: 'number'; default: number; min: number; max: number; step: number; /** 'mm' follows the mm / in choice */ unit?: 'mm' | '°' | '%' | '×' }
+export interface NumberParam extends Common { type: 'number'; default: number; min: number; max: number; step: number; /** 'mm' follows the mm / in choice */ unit?: 'mm' | '°' | '%' | '×'; /** names for 1, 2, 3…, such as a table's columns: they are then picked from a list */ names?: (p: Record<string, unknown>) => string[] }
 export interface ChoiceParam<T extends string = string> extends Common { type: 'choice'; default: T; options: readonly (readonly [T, string])[] }
 export interface ToggleParam extends Common { type: 'toggle'; default: boolean }
 /** a pen of the document; the default is its place in the rack */
@@ -18,15 +18,17 @@ export interface PointParam extends Common { type: 'point'; default: XY }
 /** another layer, lower in the stack, whose lines the tool uses: read them with ctx.layer(). Kept as its id, '' for none */
 export interface LayerParam extends Common { type: 'layer'; /** what is used when no layer is chosen */ none: string }
 /** several places, dragged on the drawing. With `rest`, there is always one for each resting place, and its value is how far it was moved */
-export interface PointsParam extends Common { type: 'points'; default: XY[]; min: number; max: number; /** joined up in order: a new one goes into the nearest stretch */ line?: boolean; rest?: (frame: { w: number; h: number }) => XY[] }
+export interface PointsParam extends Common { type: 'points'; default: XY[]; min: number; max: number; /** joined up in order: a new one goes into the nearest stretch */ line?: boolean; rest?: (frame: { w: number; h: number }) => XY[]; /** the places the tool chose by itself, offered for moving by hand */ from?: (p: Record<string, unknown>, ctx: Ctx) => XY[] }
 /** a picture, kept beside the artwork: read it with ctx.image() */
 export interface ImageParam extends Common { type: 'image'; none: string }
+/** words, or with `table` rows of numbers; `lines` gives a box for several lines */
+export interface TextParam extends Common { type: 'text'; default: string; max: number; lines?: boolean; table?: boolean }
 /** `artId` is the name the server looks for when it clears away files no project uses */
 export type ImageRef = { artId: string } | null;
-export type Param = NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam | LayerParam | PointsParam | ImageParam;
+export type Param = NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam | LayerParam | PointsParam | ImageParam | TextParam;
 export type Params = Record<string, Param>;
 
-type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : P extends LayerParam ? string : P extends PointsParam ? XY[] : P extends ImageParam ? ImageRef : never;
+type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : P extends LayerParam ? string : P extends PointsParam ? XY[] : P extends ImageParam ? ImageRef : P extends TextParam ? string : never;
 export type Values<P extends Params> = { [K in keyof P]: ValueOf<P[K]> };
 
 export const num = (label: string, def: number, min: number, max: number, step = 1, unit?: NumberParam['unit'], more: Partial<NumberParam> = {}): NumberParam => ({ type: 'number', label, default: def, min, max, step, ...(unit ? { unit } : {}), ...more });
@@ -40,6 +42,7 @@ export const point = (label: string, def: XY = [0, 0], more: Partial<Common> = {
 export const layer = (label: string, none: string, more: Partial<Common> = {}): LayerParam => ({ type: 'layer', label, none, ...more });
 export const points = (label: string, def: XY[], more: Partial<PointsParam> = {}): PointsParam => ({ type: 'points', label, default: def, min: 0, max: 200, ...more });
 export const image = (label: string, none: string, more: Partial<Common> = {}): ImageParam => ({ type: 'image', label, none, ...more });
+export const text = (label: string, def: string, more: Partial<TextParam> = {}): TextParam => ({ type: 'text', label, default: def, max: 200, ...more });
 
 /** A picture's darkness at a place on it, 0 white to 1 black; u and v run from 0 to 1 across and down. */
 export interface Picture { aspect: number; dark(u: number, v: number): number }
@@ -61,7 +64,7 @@ export interface Ctx {
   image(ref: ImageRef): Picture | null;
 }
 
-export const CATEGORIES = ['Curves', 'Patterns', 'Repeat', 'Lines', 'Combine', 'Warp', 'Cut'] as const;
+export const CATEGORIES = ['Curves', 'Patterns', 'Tiles', 'Layouts', 'Repeat', 'Lines', 'Combine', 'Warp', 'Cut'] as const;
 interface ToolBase<P extends Params> {
   id: string;
   /** goes up when the same settings start to give different lines */
@@ -101,6 +104,7 @@ export function cleanValues(params: Params, raw: unknown, pens: readonly { id: s
       case 'pen': out[key] = pens.some((q) => q.id === v) ? v : (pens[p.default % Math.max(1, pens.length)]?.id ?? ''); break;
       case 'point': out[key] = isPoint(v) ? v : p.default; break;
       case 'points': { const q = Array.isArray(v) ? v.filter(isPoint).slice(0, p.max) : []; out[key] = Array.isArray(v) && q.length >= p.min && (!p.rest || q.length === p.default.length) ? q : p.default; break; }
+      case 'text': out[key] = typeof v === 'string' ? v.slice(0, p.max) : p.default; break;
       case 'layer': out[key] = typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : ''; break;
       case 'image': { const id = (v as ImageRef | undefined)?.artId; out[key] = typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? { artId: id } : null; break; }
     }

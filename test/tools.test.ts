@@ -196,5 +196,5 @@ describe('shatter', () => {
 });
 
 it('trimming to the page leaves nothing outside', () => {
-  for (const t of TOOLS) { const out = clipToBox(run(t, { size: 400 }), { x0: 15, y0: 15, x1: 195, y1: 282 }), b = boundsOf(out)!; expect(b.x0 >= 15 && b.y0 >= 15 && b.x1 <= 195 && b.y1 <= 282, t.id).toBe(true); }
+  for (const t of TOOLS) { const out = clipToBox(run(t, { size: 400 }), { x0: 15, y0: 15, x1: 195, y1: 282 }), b = boundsOf(out); if (!b) continue; expect(b.x0 >= 15 && b.y0 >= 15 && b.x1 <= 195 && b.y1 <= 282, t.id).toBe(true); }
 });
