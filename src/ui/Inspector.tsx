@@ -27,7 +27,7 @@ export function Inspector() {
         const values = cleanValues(tool.params, layer.params, doc.pens) as Record<string, unknown>;
         return (
           <div className="group">
-            {Object.entries(tool.params).map(([k, p]) => (!p.when || p.when(values) ? <ParamField key={k} p={p} name={k} layer={layer.id} value={values[k]} onChange={(v) => setParam(layer.id, k, v)} /> : null))}
+            {Object.entries(tool.params).map(([k, p]) => (!p.when || p.when(values) ? <ParamField key={k} p={p} name={k} layer={layer.id} all={values} value={values[k]} onChange={(v) => setParam(layer.id, k, v)} /> : null))}
             {tool.seeded && <div className="row"><span className="row-label" title="The same number always gives the same drawing">Seed</span><div className="row-value"><SeedField value={layer.seed} onChange={(seed) => changeLayer(layer.id, (q) => ({ ...q, seed }) as typeof layer, 'seed')} /></div></div>}
           </div>
         );

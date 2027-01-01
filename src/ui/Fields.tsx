@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { findLayer, layersBefore } from '../doc/tree';
 import type { Pen } from '../doc/types';
-import type { ImageParam, ImageRef, LayerParam, NumberParam, Param, PointsParam } from '../tools/contract';
+import { contextFor } from '../engine/evaluate';
+import { cleanValues, type ImageParam, type ImageRef, type LayerParam, type NumberParam, type Param, type PointsParam, type TextParam } from '../tools/contract';
+import { toolById } from '../tools/registry';
+import { readTable } from '../tools/table';
 import { AngleDial } from './controls/AngleDial';
 import { ScrubInput } from './controls/ScrubInput';
 import { readPicture, showPicture } from './picture';
@@ -69,15 +72,38 @@ function LayerField({ p, value, onChange, layer }: { p: LayerParam; value: strin
     </Row>
   );
 }
+/** Words, several lines of them, or a table that can also come from a file. */
+function TextField({ p, value, onChange }: { p: TextParam; value: string; onChange: (v: string) => void }) {
+  const id = useId(), file = useRef<HTMLInputElement>(null);
+  if (!p.lines && !p.table) return <Row label={p.label} hint={p.hint} id={id}><input id={id} type="text" value={value} maxLength={p.max} onChange={(e) => onChange(e.target.value)} onBlur={seal} /></Row>;
+  const read = async (f: File) => {
+    if (f.size > p.max * 4) { say('This file is too large. Use a shorter table.', 'error'); return; }
+    const t = await f.text();
+    if (t.includes('\0')) { say('This is not a text file. Save the sheet as CSV first.', 'error'); return; }
+    if (t.length > p.max) { say('This table is too long. Use a shorter one.', 'error'); return; }
+    onChange(t); seal();
+  };
+  const rows = p.table ? readTable(value).rows.length : 0;
+  return (
+    <div className="row words"><label className="row-label" htmlFor={id} title={p.hint}>{p.label}</label>
+      <div className="row-value">{p.table && <><output>{rows} {rows === 1 ? 'row' : 'rows'}</output><button onClick={() => file.current!.click()}>Open CSV…</button></>}</div>
+      <textarea id={id} value={value} rows={p.table ? 7 : 4} maxLength={p.max} spellCheck={false} wrap={p.table ? 'off' : 'soft'} onChange={(e) => onChange(e.target.value)} onBlur={seal} />
+      {p.hint && <p className="hint">{p.hint}</p>}
+      {p.table && <input ref={file} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden aria-label="CSV file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f); }} />}
+    </div>
+  );
+}
 function PointsField({ p, name, value, onChange, layer }: { p: PointsParam; name: string; value: [number, number][]; onChange: (v: unknown) => void; layer: string }) {
   const adding = useStudio((s) => s.adding?.layer === layer && s.adding.name === name), spot = useStudio((s) => (s.spot?.layer === layer && s.spot.name === name ? s.spot.index : null));
+  const page = usePage(), pens = useDoc().pens, take = () => { const l = findLayer(page.layers, layer), t = l && 'tool' in l ? toolById(l.tool) : undefined; if (!t || !l || !('params' in l)) return; onChange(p.from!(cleanValues(t.params, l.params, pens), contextFor(page, l.seed))); seal(); };
   const moved = p.rest ? value.filter(([x, y]) => x || y).length : 0;
   return (
     <div className="row points"><span className="row-label" title={p.hint}>{p.label}</span>
-      <div className="row-value"><output>{p.rest ? `${moved} moved` : `${value.length} ${value.length === 1 ? 'point' : 'points'}`}</output></div>
+      <div className="row-value"><output>{p.rest ? `${moved} moved` : p.from && !value.length ? 'automatic' : `${value.length} ${value.length === 1 ? 'point' : 'points'}`}</output></div>
       <div className="buttons">
-        {!p.rest && <button aria-pressed={adding} onClick={() => useStudio.setState({ adding: adding ? null : { layer, name } })}>{adding ? 'Done adding' : 'Add points'}</button>}
-        {!p.rest && <button disabled={spot === null || value.length <= p.min} onClick={removePoint} title="Remove the point last touched (Delete)">Remove point</button>}
+        {p.from && !value.length && <button onClick={take}>Move by hand</button>}
+        {!p.rest && (!p.from || value.length > 0) && <button aria-pressed={adding} onClick={() => useStudio.setState({ adding: adding ? null : { layer, name } })}>{adding ? 'Done adding' : 'Add points'}</button>}
+        {!p.rest && (!p.from || value.length > 0) && <button disabled={spot === null || value.length <= p.min} onClick={removePoint} title="Remove the point last touched (Delete)">Remove point</button>}
         <button disabled={p.rest ? !moved : JSON.stringify(value) === JSON.stringify(p.default)} onClick={() => { onChange(p.default); useStudio.setState({ spot: null }); }}>Reset</button>
       </div>
       <p className="hint">{adding ? 'Click on the drawing.' : p.hint ?? 'Drag the handles on the drawing.'}</p>
@@ -97,10 +123,12 @@ function PictureField({ p, name, value, onChange, layer }: { p: ImageParam; name
   );
 }
 
-export function ParamField({ p, name, layer, value, onChange }: { p: Param; name: string; layer: string; value: unknown; onChange: (v: unknown) => void }) {
+export function ParamField({ p, name, layer, value, all, onChange }: { p: Param; name: string; layer: string; value: unknown; /** the tool's other settings */ all: Record<string, unknown>; onChange: (v: unknown) => void }) {
   const id = useId();
   switch (p.type) {
-    case 'number': return <NumberField p={p} value={value as number} onChange={onChange} />;
+    case 'text': return <TextField p={p} value={value as string} onChange={onChange} />;
+    case 'number': if (p.names) { const names = p.names(all), v = Math.round(value as number); return <Row label={p.label} hint={p.hint} id={id}><select id={id} value={v} onChange={(e) => onChange(Number(e.target.value))}>{names.map((n, i) => <option key={i} value={i + 1}>{n}</option>)}{v > names.length && <option value={v}>{`Column ${v} (none)`}</option>}</select></Row>; }
+      return <NumberField p={p} value={value as number} onChange={onChange} />;
     case 'choice': return <Row label={p.label} hint={p.hint} id={id}><select id={id} value={value as string} onChange={(e) => onChange(e.target.value)}>{p.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>;
     case 'toggle': return <label className="check" title={p.hint}><input type="checkbox" checked={value as boolean} onChange={(e) => onChange(e.target.checked)} />{p.label}{p.hint && <span className="hint">{p.hint}</span>}</label>;
     case 'pen': return <Row label={p.label} hint={p.hint} id={id}><PenSelect id={id} label={p.label} value={value as string} onChange={onChange} /></Row>;

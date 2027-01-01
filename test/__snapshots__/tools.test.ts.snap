@@ -1,12 +1,26 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`every tool > aperiodic-tiles draws what it always has 1`] = `"1:ypvou92nk5"`;
+
 exports[`every tool > blend draws what it always has 1`] = `"1:v9fn28tt9o"`;
 
+exports[`every tool > cellular-automata draws what it always has 1`] = `"1:1coqwxp44rk"`;
+
+exports[`every tool > cellular-mosaic draws what it always has 1`] = `"1:dwhkk2n4it"`;
+
 exports[`every tool > circle-packing draws what it always has 1`] = `"1:wf1bkk6xul"`;
+
+exports[`every tool > contour-bloom draws what it always has 1`] = `"1:2fpbaecfkot"`;
+
+exports[`every tool > control-panel draws what it always has 1`] = `"1:2evhgg1jz4d"`;
+
+exports[`every tool > data draws what it always has 1`] = `"1:1o2lny9z6"`;
 
 exports[`every tool > decoder-wheel draws what it always has 1`] = `"1:78wdt9osn4"`;
 
 exports[`every tool > distress draws what it always has 1`] = `"1:1z4mjeebrlr"`;
+
+exports[`every tool > double-take draws what it always has 1`] = `"1:1pqthiea8n9"`;
 
 exports[`every tool > duplicator draws what it always has 1`] = `"1:17o6i0cxlj5"`;
 
@@ -16,6 +30,10 @@ exports[`every tool > flow-field draws what it always has 1`] = `"1:24ydh293xw7"
 
 exports[`every tool > follow-path draws what it always has 1`] = `"1:1coafs8t1bf"`;
 
+exports[`every tool > fractal-atlas draws what it always has 1`] = `"1:9809gtbcoi"`;
+
+exports[`every tool > gravity-well draws what it always has 1`] = `"1:1j8c9xgglu6"`;
+
 exports[`every tool > image-overlay draws what it always has 1`] = `"1:lv8kgogbc0"`;
 
 exports[`every tool > kaleidoscope draws what it always has 1`] = `"1:1v3dgmum5wx"`;
@@ -23,6 +41,8 @@ exports[`every tool > kaleidoscope draws what it always has 1`] = `"1:1v3dgmum5w
 exports[`every tool > knife draws what it always has 1`] = `"1:p2yp19kl3o"`;
 
 exports[`every tool > lens draws what it always has 1`] = `"1:1f0keasl26u"`;
+
+exports[`every tool > light-rays draws what it always has 1`] = `"1:z2xvgjca61"`;
 
 exports[`every tool > line-filter draws what it always has 1`] = `"1:5qfv6m4uj9"`;
 
@@ -36,7 +56,15 @@ exports[`every tool > moire-curtain draws what it always has 1`] = `"1:1avz4n8oz
 
 exports[`every tool > orbital-weave draws what it always has 1`] = `"1:yj3lwwof09"`;
 
+exports[`every tool > organic-fronds draws what it always has 1`] = `"1:11jfvz8bzdq"`;
+
 exports[`every tool > pack-shape draws what it always has 1`] = `"1:z6z59l9x4a"`;
+
+exports[`every tool > pattern-maker draws what it always has 1`] = `"1:rr8t6yyh2q"`;
+
+exports[`every tool > pebble-garden draws what it always has 1`] = `"1:1ocxvu4pn5q"`;
+
+exports[`every tool > pixel-drift draws what it always has 1`] = `"1:1m9d63e4is5"`;
 
 exports[`every tool > polar-wrap draws what it always has 1`] = `"1:2ef1c25llsp"`;
 
@@ -44,11 +72,17 @@ exports[`every tool > radial draws what it always has 1`] = `"1:wyacvu4vwt"`;
 
 exports[`every tool > recolor draws what it always has 1`] = `"1:95417jloru"`;
 
+exports[`every tool > ribbon-fold draws what it always has 1`] = `"1:27bm35hv5cv"`;
+
 exports[`every tool > ripples draws what it always has 1`] = `"1:26qk70bk7yl"`;
+
+exports[`every tool > rosette-tiles draws what it always has 1`] = `"1:1b9lymbvmm"`;
 
 exports[`every tool > seamless-tile draws what it always has 1`] = `"1:df6670rrdk"`;
 
 exports[`every tool > shatter draws what it always has 1`] = `"1:x2cpc4803k"`;
+
+exports[`every tool > signal-flow draws what it always has 1`] = `"1:1o90kckcb0"`;
 
 exports[`every tool > soft-merge draws what it always has 1`] = `"1:1bx39j3btdj"`;
 
@@ -59,6 +93,10 @@ exports[`every tool > spirograph draws what it always has 1`] = `"1:pbpr8gxrg5"`
 exports[`every tool > split draws what it always has 1`] = `"1:243qfnzu7v4"`;
 
 exports[`every tool > stitch draws what it always has 1`] = `"1:duvqf2nw0p"`;
+
+exports[`every tool > technical-layout draws what it always has 1`] = `"1:nu7og3qjrs"`;
+
+exports[`every tool > text-sequence draws what it always has 1`] = `"1:b3j4zv2xy"`;
 
 exports[`every tool > truchet draws what it always has 1`] = `"1:266baktd4qt"`;
 
