@@ -15,6 +15,7 @@ export const moireCurtain = generator({
     slide: num('Slide the wave', 25, 0, 100, 1, '%', { hint: 'How far each sheet’s wave is shifted along' }),
     pen1: pen('Sheet 1', 0), pen2: pen('Sheet 2', 1), pen3: pen('Sheet 3', 2, { when: (p) => p.sets === 3 }),
   },
+  thumb: { params: { pitch: 3 } },
   run(p, ctx): Path[] {
     const b = areaOf(p, ctx), [cx, cy] = ctx.centre;
     const reach = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2;

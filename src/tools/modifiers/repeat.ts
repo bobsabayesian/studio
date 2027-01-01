@@ -15,6 +15,7 @@ export const linear = modifier({
     lean: mm('Shift each row', 0, -500, 500, 0.5), jitter: mm('Scatter', 0, 0, 200, 0.5),
     centred: toggle('Keep centred', true),
   },
+  thumb: { params: { cols: 3, rows: 3, dx: 38, dy: 38 }, onScale: 0.28 },
   run(paths, p, { random }): Path[] {
     const c = middle(paths), rand = random(), cols = Math.round(p.cols), rows = Math.round(p.rows), m: Matrix[] = [];
     const cx = p.centred ? ((cols - 1) * p.dx + (rows - 1) * p.lean) / 2 : 0, cy = p.centred ? ((rows - 1) * p.dy) / 2 : 0;
@@ -36,6 +37,7 @@ export const radial = modifier({
     sweep: deg('Spread over', 360, 1, 360), start: deg('Start at', 0),
     rotate: toggle('Turn the copies too', true), centre: point('Centre'),
   },
+  thumb: { params: { radius: 32 }, onScale: 0.4 },
   guide: (p) => ({ circle: { at: p.centre, r: Math.abs(p.radius) } }),
   run(paths, p, { centre }): Path[] {
     const c: XY = [centre[0] + p.centre[0], centre[1] + p.centre[1]], n = Math.round(p.count), out = translate(0, -p.radius);

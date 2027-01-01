@@ -201,5 +201,7 @@ export function cleanArt(raw: unknown): Art | null {
   const a = raw as Partial<Art> | null, size = (v: unknown): v is number => typeof v === 'number' && v > 0 && v < 1e5;
   if (!a || typeof a !== 'object' || !size(a.widthMm) || !size(a.heightMm) || !Array.isArray(a.shapes)) return null;
   const shapes = a.shapes.filter((s) => !!s && typeof s.d === 'string' && typeof s.color === 'string' && /^#[0-9a-f]{6}$/.test(s.color)).map((s): ArtShape => ({ d: s.d, color: s.color, fill: s.fill === true, ...(s.evenOdd === true ? { evenOdd: true } : {}) }));
-  return { widthMm: a.widthMm, heightMm: a.heightMm, shapes };
+  const p = a.picture, side = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 2048;
+  const picture = p && side(p.w) && side(p.h) && typeof p.data === 'string' && p.data.length === Math.ceil((p.w * p.h) / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(p.data) ? { w: p.w, h: p.h, data: p.data } : undefined;
+  return { widthMm: a.widthMm, heightMm: a.heightMm, shapes, ...(picture ? { picture } : {}) };
 }

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { pushHistory, redo, sealHistory, startHistory, undo } from '../src/doc/history';
-import { findLayer, insertAbove, moveLayer, nudgeLayer, removeLayer } from '../src/doc/tree';
+import { copyLayer, findLayer, insertAbove, layersBefore, moveLayer, nudgeLayer, removeLayer } from '../src/doc/tree';
 import { cleanDoc, DEFAULT_PENS, newDoc, toolLayer, type Doc, type FolderLayer, type GeneratorLayer, type ModifierLayer } from '../src/doc/types';
 import { Cache, Stopped } from '../src/engine/evaluate';
 import { packPlot, unpackPlot } from '../src/engine/plot';
 import { readProject, writeSvg } from '../src/export/svg';
 import { boundsOf } from '../src/geo/paths';
+import { artIds } from '../src/project/api';
+import { cleanArt } from '../src/import/svg';
+import { removePen } from '../src/ui/Inspector';
 import { docWith, evaluate } from './helpers';
 
 const spiro = (size: number, x = 0) => { const l = toolLayer('spirograph', DEFAULT_PENS) as GeneratorLayer; return { ...l, params: { ...l.params, size }, place: { ...l.place, x } }; };
@@ -44,6 +47,33 @@ describe('the stack', () => {
     expect([b.x0, b.x1]).toEqual([15, 195]);
     d.pages[0]!.cropToMargins = false;
     expect(boundsOf((await evaluate(d)).paths)!.x0).toBe(0);
+  });
+});
+
+describe('using another layer', () => {
+  const rail = () => spiro(120), dot = () => spiro(12), along = (path: string, scope: 'all' | 'below' = 'all') => mod('follow-path', scope, { path, spacing: 40 });
+  it('leaves that layer as it is, and hiding it takes it off the page but not out of use', async () => {
+    const r = rail(), d = dot(), f = along(r.id), shown = await evaluate(docWith(r, d, f)), hidden = await evaluate(docWith({ ...r, hidden: true }, d, f));
+    expect(shown.errors).toEqual({}); expect(shown.paths.length).toBe(hidden.paths.length + 1); expect(hidden.paths.length).toBeGreaterThan(4);
+    expect((await evaluate(docWith(d, r, along(r.id, 'below')))).paths).toHaveLength(shown.paths.length); // the guide on top is passed over
+  });
+  it('follows changes to that layer, and only draws again when there are any', async () => {
+    const cache = new Cache(), r = rail(), d = dot(), f = along(r.id), one = await evaluate(docWith(r, d, f), {}, cache), hits = cache.hits;
+    await evaluate(docWith(r, d, f), {}, cache); expect(cache.hits).toBe(hits + 3);
+    const two = await evaluate(docWith({ ...r, params: { ...r.params, size: 60 } }, d, f), {}, cache); expect(two.paths.length).toBeLessThan(one.paths.length);
+  });
+  it('can use a folder, or a layer inside a hidden folder', async () => {
+    const r = rail(), folder: FolderLayer = { id: 'f', name: 'Guides', kind: 'folder', hidden: true, children: [r] };
+    for (const id of ['f', r.id]) { const got = await evaluate(docWith(folder, dot(), along(id))); expect(got.errors).toEqual({}); expect(got.paths.length).toBeGreaterThan(4); }
+  });
+  it('says so when that layer is gone or higher up', async () => {
+    const r = rail(), f = along(r.id);
+    expect((await evaluate(docWith(dot(), f, r))).errors[f.id]).toMatch(/must be below/); expect((await evaluate(docWith(dot(), f))).errors[f.id]).toMatch(/is gone/);
+    expect(layersBefore([r, { id: 'f', name: 'F', kind: 'folder', children: [dot(), f] }], f.id)[0]).toBe(r); expect(layersBefore([f, r], f.id)).toEqual([]);
+  });
+  it('a copied folder uses its own copy; a copied layer goes on using the original', () => {
+    const r = rail(), f = along(r.id), copy = copyLayer({ id: 'f', name: 'F', kind: 'folder', children: [r, f] }) as FolderLayer;
+    expect((copy.children[1] as ModifierLayer).params.path).toBe(copy.children[0]!.id); expect((copyLayer(f) as ModifierLayer).params.path).toBe(r.id);
   });
 });
 
@@ -108,6 +138,16 @@ describe('files', () => {
     const raw = JSON.parse(JSON.stringify(doc())); raw.pages[0].widthMm = 1e9; raw.pages[0].layers[0].params.ring = 'x'; raw.pages[0].layers[0].params.size = 1e9; raw.pages[0].layers.push({ kind: 'generator', tool: 'gone', name: 'Old tool' }); raw.pens[0].color = '"/><script>';
     const { doc: d, lost } = cleanDoc(raw)!, l = d.pages[0]!.layers[0] as GeneratorLayer;
     expect([d.pages[0]!.widthMm, l.params.ring, l.params.size, d.pens[0]!.color]).toEqual([2000, 96, 1500, '#1c1b19']); expect(lost).toEqual(['Old tool']);
+  });
+  it('pictures in settings count as files the project needs, and are read back', async () => {
+    const id = 'c'.repeat(32), l = mod('image-overlay', 'all', { picture: { artId: id } }), d = docWith(spiro(80), l), art = { widthMm: 2, heightMm: 1, shapes: [], picture: { w: 2, h: 1, data: btoa('\x00\xff') } };
+    expect(artIds(d)).toEqual([id]); expect(cleanDoc(JSON.parse(JSON.stringify(d)))!.doc).toEqual(d); expect(cleanArt(JSON.parse(JSON.stringify(art)))).toEqual(art);
+    expect(cleanArt({ ...art, picture: { w: 9, h: 9, data: 'AA==' } })).not.toHaveProperty('picture');
+    expect((await evaluate(d)).errors[l.id]).toMatch(/picture is missing/); expect((await evaluate(d, { [id]: art })).errors).toEqual({});
+  });
+  it('removing a pen changes only settings that are pens', () => {
+    const r = { ...spiro(20), id: 'red' }, d = docWith(r, { ...mod('follow-path', 'all', { path: 'red' }) }, mod('fill', 'all', { pen: 'red' })), [, a, b] = removePen(d, 'red').pages[0]!.layers as ModifierLayer[];
+    expect(a!.params.path).toBe('red'); expect(b!.params.pen).toBe('black');
   });
   it('a new project is a clean one', () => { const d = newDoc(); expect(cleanDoc(JSON.parse(JSON.stringify(d)))!.doc).toEqual(d); });
 });

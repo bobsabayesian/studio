@@ -5,10 +5,10 @@ import { boundsOf, clipToBox, drawn, lengthOf, ToolError, totalLength, type Path
 import { cleanValues, type Params, type Tool } from '../src/tools/contract';
 import { turnsToClose } from '../src/tools/generators/spirograph';
 import { searchTools, TOOLS } from '../src/tools/registry';
-import { C, change, draw, line, near, PAGE, square } from './helpers';
+import { C, change, draw, line, near, PAGE, sources, square } from './helpers';
 
 const sample = (): Path[] => [square(60, 90, 40, { group: 0 }), square(70, 100, 15, { group: 0 }), square(110, 150, 50, { group: 1 }), line([50, 200], [160, 210]), line([80, 60], [100, 75], [150, 60])];
-const run = (t: Tool, params: object, seed = 1) => { const p = cleanValues(t.params, params, DEFAULT_PENS), c = contextFor(PAGE, seed); return t.kind === 'generator' ? t.run(p, c) : t.run(sample(), p, c); };
+const run = (t: Tool, params: object, seed = 1) => { const p = cleanValues(t.params, params, DEFAULT_PENS), c = contextFor(PAGE, seed, sources()); return t.kind === 'generator' ? t.run(p, c) : t.run(sample(), p, c); };
 const print = (paths: Path[]) => hashText(JSON.stringify(paths.map((p) => [p.pen, p.closed, p.pts.map(([x, y]) => [Math.round(x * 100), Math.round(y * 100)])])));
 
 describe('every tool', () => {
@@ -22,7 +22,9 @@ describe('every tool', () => {
   it.each(TOOLS.map((t) => [t.id, t] as const))('%s draws what it always has', (_, t) => { expect(`${t.version}:${print(run(t, {}))}`).toMatchSnapshot(); });
   it.each(TOOLS.map((t) => [t.id, t] as const))('%s repeats itself, and follows its seed', (_, t) => {
     expect(print(run(t, {}, 5))).toBe(print(run(t, {}, 5)));
-    const loose = { jitter: 5, vary: 30, style: t.id === 'line-modifier' ? 'rough' : undefined };
+    // settings under which chance has something to decide
+    const chance: Record<string, object> = { 'line-modifier': { style: 'rough' }, recolor: { rule: 'random' }, 'line-filter': { rule: 'random' }, split: { how: 'random' }, 'decoder-wheel': { how: 'random' } };
+    const loose = { jitter: 5, vary: 30, ...chance[t.id] };
     expect(print(run(t, loose, 5)) !== print(run(t, loose, 6))).toBe(t.seeded);
   });
   it.each(TOOLS.map((t) => [t.id, t] as const))('%s copes with settings at their limits', (_, t) => {

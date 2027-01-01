@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { nudgeLayer } from '../doc/tree';
+import { findLayer, nudgeLayer } from '../doc/tree';
 import { importSvg, MAX_SVG_BYTES } from '../import/svg';
 import { Canvas } from './Canvas';
 import { Catalogue } from './Catalogue';
 import { Dialog } from './Dialog';
-import { exportPng, exportSvg } from './files';
+import { exportPng, exportSvg, exportTile, tileOf } from './files';
 import { Icon } from './Icon';
 import { Inspector } from './Inspector';
 import { Layers } from './Layers';
+import { readPicture } from './picture';
 import { Projects } from './Projects';
 import { openFile, openProject, projectIn, saveAsNew, saveNow, settle, start, startNew } from './saving';
-import { addArt, addTool, changeLayers, docNow, duplicate, engine, redoStep, remove, say, seal, select, setPref, undoStep, useDoc, usePage, useStudio, type SaveState } from './store';
+import { addArt, addTool, changeLayers, docNow, duplicate, engine, pageNow, redoStep, remove, removePoint, say, seal, select, setPref, undoStep, useDoc, usePage, usePicture, useStudio, type SaveState } from './store';
+import { toolById } from '../tools/registry';
 
 const STATES: Record<SaveState, string> = { browser: 'In this browser only', saving: 'Saving…', saved: 'Saved', waiting: 'Saving soon…', conflict: 'Changed elsewhere', offline: 'Offline, will try again', refused: 'Not saved' };
 type Ask = { title: string; text: string; options: [string, () => unknown][] };
@@ -32,8 +34,16 @@ export function App() {
     setAsk({ title: 'Keep this project?', text: s.saved ? 'Its latest changes could not be saved to the workspace.' : `“${s.history.now.name}” is only in this browser, and opening another project replaces it.`, options: [
       [s.saved ? 'Save as a new project' : 'Save to workspace first', async () => { await saveAsNew(); if (useStudio.getState().saveState === 'saved') await what(); }], ['Replace it', what]] });
   };
+  /** A photo goes to the chosen layer when it takes one, and otherwise to a new Image Overlay. */
+  const addPhoto = async (f: File) => {
+    try {
+      const art = await readPicture(f), nameIn = () => { const l = findLayer(pageNow().layers, useStudio.getState().selected), t = l && 'tool' in l ? toolById(l.tool) : undefined; return Object.entries(t?.params ?? {}).find(([, p]) => p.type === 'image')?.[0]; };
+      if (!nameIn()) { if (!pageNow().layers.length) addTool('moire-curtain'); addTool('image-overlay'); }
+      await usePicture(useStudio.getState().selected, nameIn()!, art);
+    } catch (e) { say(e instanceof Error ? e.message : 'The picture could not be read.', 'error'); }
+  };
   const addFile = async (f: File) => {
-    if (!/\.svg$/i.test(f.name) && f.type !== 'image/svg+xml') { say('Only SVG files can be imported.', 'error'); return; }
+    if (!/\.svg$/i.test(f.name) && f.type !== 'image/svg+xml') { if (f.type.startsWith('image/')) await addPhoto(f); else say('Only SVG files and photos can be imported.', 'error'); return; }
     if (f.size > MAX_SVG_BYTES) { say(`That file is larger than ${MAX_SVG_BYTES / 1024 / 1024} MB.`, 'error'); return; }
     const text = await f.text();
     const asArt = async () => { try { const got = importSvg(text); await addArt(f.name.replace(/\.svg$/i, ''), got); if (got.notes.length) say(got.notes.join(' ')); } catch (e) { say(e instanceof Error ? e.message : 'The file could not be read.', 'error'); } };
@@ -57,10 +67,10 @@ export function App() {
       else if (mod && k === 'd') does(() => layer && duplicate(selected));
       else if (mod || e.altKey) return;
       else if (k === '/') does(() => setOpen('tools'));
-      else if ((k === 'delete' || k === 'backspace') && layer) does(() => remove(selected));
+      else if ((k === 'delete' || k === 'backspace') && layer) does(() => { if (!useStudio.getState().spot) remove(selected); else if (!removePoint()) say('This needs all the points it has.'); });
       else if (k === ']' && layer) changeLayers((ls) => nudgeLayer(ls, selected, 1));
       else if (k === '[' && layer) changeLayers((ls) => nudgeLayer(ls, selected, -1));
-      else if (k === 'escape') select('page');
+      else if (k === 'escape') { if (useStudio.getState().adding) useStudio.setState({ adding: null }); else select('page'); }
     };
     const shut = (e: PointerEvent) => { if (menu.current?.open && !menu.current.contains(e.target as Node)) menu.current.open = false; };
     // letting go ends a drag, and with it the step of undo
@@ -84,9 +94,10 @@ export function App() {
             <label className="check"><input type="checkbox" checked={curves} onChange={(e) => { setCurves(e.target.checked); setPref('studio.curves', e.target.checked ? '1' : '0'); }} />Smooth lines as curves<span className="hint">A smaller file, within 0.05 mm</span></label>
             <p className="hint">One layer for each pen. The project is inside the file, so importing it opens it again.</p>
             <button onClick={() => save(exportPng)}>PNG picture</button>
+            {tileOf(page) && <><button onClick={() => save(() => exportTile(curves))}>SVG of one tile</button><p className="hint">At the tile’s own size, for other programs to repeat.</p></>}
           </div>
         </details>
-        <input ref={file} type="file" accept=".svg,image/svg+xml" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void addFile(f); }} />
+        <input ref={file} type="file" accept=".svg,image/svg+xml,image/jpeg,image/png,image/webp" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void addFile(f); }} />
       </header>
       {conflicted && <div className="banner" role="alert"><span>This project was changed on another device or tab. Your changes here are not saved.</span>
         <button onClick={() => void saveAsNew(`${doc.name} (mine)`.slice(0, 80))}>Save mine as a copy</button>
@@ -100,7 +111,7 @@ export function App() {
       </main>
       <Inspector />
       {notice && <div className={`toast ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><span>{notice.text}</span><button className="plain" aria-label="Dismiss" onClick={() => useStudio.setState({ notice: null })}><Icon name="close" size={15} /></button></div>}
-      {over && <div className="drop-here">Drop an SVG to import it</div>}
+      {over && <div className="drop-here">Drop an SVG or a photo</div>}
       {open === 'tools' && <Catalogue onClose={() => setOpen(null)} onImport={pickFile} />}
       {open === 'projects' && <Projects onClose={() => setOpen(null)} replace={(f) => void replace(f)} onNew={() => void replace(() => { startNew(); setOpen(null); })} />}
       {ask && <Dialog title={ask.title} onClose={() => setAsk(null)}><p>{ask.text}</p><div className="buttons end"><button onClick={() => setAsk(null)}>Cancel</button>{[...ask.options].reverse().map(([label, f], i, all) => <button key={label} className={i === all.length - 1 ? 'primary' : ''} onClick={() => { setAsk(null); void f(); }}>{label}</button>)}</div></Dialog>}

@@ -1,5 +1,26 @@
 /** Changes to a list of layers with folders in it. Each returns a new list and leaves the old one alone, so undo can keep it. */
+import type { Param } from '../tools/contract';
+import { toolById } from '../tools/registry';
 import { newId, type Layer } from './types';
+
+/** The layer with each of its tool's settings passed through `f`, which is told what kind of setting it is. */
+export function mapParams<L extends Layer>(l: L, f: (value: unknown, p: Param) => unknown): L {
+  const t = l.kind === 'generator' || l.kind === 'modifier' ? toolById(l.tool) : undefined;
+  if (!t || !('params' in l)) return l;
+  return { ...l, params: Object.fromEntries(Object.entries(l.params).map(([k, v]) => { const p = t.params[k]; return [k, p ? f(v, p) : v]; })) };
+}
+/** The ids of the layers a layer uses through its settings, leaving out settings that are not in play. */
+export function usedLayers(l: Layer): string[] {
+  const t = l.kind === 'generator' || l.kind === 'modifier' ? toolById(l.tool) : undefined;
+  if (!t || !('params' in l)) return [];
+  return Object.entries(t.params).flatMap(([k, p]) => { const v = l.params[k]; return p.type === 'layer' && typeof v === 'string' && v && (!p.when || p.when(l.params)) ? [v] : []; });
+}
+/** The layers drawn before this one, lowest first: those its settings may use. A folder it sits in is not among them. */
+export function layersBefore(layers: Layer[], id: string): Layer[] {
+  const out: Layer[] = [];
+  const walk = (list: Layer[]): boolean => list.some((l) => { if (l.id === id || (l.kind === 'folder' && walk(l.children))) return true; out.push(l); return false; });
+  return walk(layers) ? out : [];
+}
 
 export function findLayer(layers: Layer[], id: string): Layer | undefined {
   for (const l of layers) {
@@ -43,8 +64,11 @@ export function nudgeLayer(layers: Layer[], id: string, by: 1 | -1): Layer[] {
   [out[i], out[j]] = [out[j]!, out[i]!];
   return out;
 }
+/** A copy with ids of its own. Where a copied layer uses another copied one, the copies use each other. */
 export function copyLayer(l: Layer): Layer {
-  return l.kind === 'folder' ? { ...l, id: newId(), children: l.children.map(copyLayer) } : { ...l, id: newId() };
+  const ids = new Map(allLayers([l]).map((q) => [q.id, newId()]));
+  const copy = (q: Layer): Layer => (q.kind === 'folder' ? { ...q, id: ids.get(q.id)!, children: q.children.map(copy) } : mapParams({ ...q, id: ids.get(q.id)! }, (v, p) => (p.type === 'layer' ? (ids.get(v as string) ?? v) : v)));
+  return copy(l);
 }
 export function allLayers(layers: Layer[]): Layer[] {
   return layers.flatMap((l) => (l.kind === 'folder' ? [l, ...allLayers(l.children)] : [l]));

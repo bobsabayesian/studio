@@ -14,6 +14,7 @@ export const truchet = generator({
     lines: num('Lines in a tile', 1, 1, 9, 1, undefined, { when: (p) => p.style === 'arcs' || p.style === 'split' }),
     border: toggle('Border', false), pen: pen(),
   },
+  thumb: { params: { cols: 8, rows: 8 } },
   run(p, ctx): Path[] {
     const b = areaOf(p, ctx), rand = ctx.random(), w = b.x1 - b.x0, h = b.y1 - b.y0, lines = Math.round(p.lines);
     const cols = Math.round(p.cols), out: Path[] = [];

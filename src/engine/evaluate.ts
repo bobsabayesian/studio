@@ -1,9 +1,10 @@
-import type { Arts, ArtLayer, Doc, Layer, Page, Placement } from '../doc/types';
+import { allLayers, usedLayers } from '../doc/tree';
+import type { Art, Arts, ArtLayer, Doc, Layer, Page, Placement } from '../doc/types';
 import { hatch } from '../geo/hatch';
 import { flattenSub, parsePath } from '../geo/pathdata';
 import { assertSize, boundsOf, clipToBox, countPoints, multiply, ToolError, transformPaths, translate, turnAbout, type Bounds, type Path } from '../geo/paths';
 import { mulberry32 } from '../geo/random';
-import { cleanValues, type Ctx } from '../tools/contract';
+import { cleanValues, type Ctx, type ImageRef, type Picture } from '../tools/contract';
 import { toolById } from '../tools/registry';
 
 /** A short fingerprint of a string (cyrb53): two different ones agree about once in 9 million billion. */
@@ -46,11 +47,26 @@ export interface Hooks {
 }
 export class Stopped extends Error {}
 
-interface Item { key: string; paths: Path[] }
+interface Item { id: string; key: string; paths: Path[] }
 
-export function contextFor(page: Pick<Page, 'widthMm' | 'heightMm' | 'marginMm'>, seed: number): Ctx {
+/** What a tool may read besides its settings. */
+export type Sources = Pick<Ctx, 'pens' | 'layer' | 'image'>;
+const NOTHING: Sources = { pens: [], layer: () => null, image: () => null };
+
+export function contextFor(page: Pick<Page, 'widthMm' | 'heightMm' | 'marginMm'>, seed: number, sources: Sources = NOTHING): Ctx {
   const { widthMm: w, heightMm: h, marginMm: m } = page;
-  return { seed, random: (salt = 0) => mulberry32((Math.imul(seed + 1, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0), page: { w, h }, box: { x0: m, y0: m, x1: w - m, y1: h - m }, centre: [w / 2, h / 2] };
+  return { ...sources, seed, random: (salt = 0) => mulberry32((Math.imul(seed + 1, 0x9e3779b1) ^ Math.imul(salt + 1, 0x85ebca6b)) >>> 0), page: { w, h }, box: { x0: m, y0: m, x1: w - m, y1: h - m }, centre: [w / 2, h / 2] };
+}
+
+const pictures = new WeakMap<Art, Picture>();
+/** The picture of a stored file, read smoothly between its pixels. */
+export function pictureOf(art: Art): Picture | null {
+  const had = pictures.get(art);
+  if (had || !art.picture) return had ?? null;
+  const { w, h, data } = art.picture, text = atob(data), at = (i: number, j: number) => 1 - text.charCodeAt(Math.min(h - 1, Math.max(0, j)) * w + Math.min(w - 1, Math.max(0, i))) / 255;
+  const made: Picture = { aspect: w / h, dark: (u, v) => { const x = u * w - 0.5, y = v * h - 0.5, i = Math.floor(x), j = Math.floor(y), s = x - i, t = y - j; return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t; } };
+  pictures.set(art, made);
+  return made;
 }
 
 function placed(paths: Path[], p: Placement, page: Page): Path[] {
@@ -96,26 +112,56 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
       return null;
     }
   };
-  const joined = (items: Item[]): Item => (items.length === 1 ? items[0]! : { key: hashText(items.map((i) => i.key).join('+')), paths: items.flatMap((i, k) => regroup(i.paths, k)) });
+  const joined = (id: string, items: Item[]): Item => (items.length === 1 ? { ...items[0]!, id } : { id, key: hashText(items.map((i) => i.key).join('+')), paths: items.flatMap((i, k) => regroup(i.paths, k)) });
+
+  // what each layer drew, for the layers above that use it. A hidden layer is drawn only when one does, and never plotted.
+  const known = new Map<string, Item>();
+  const used = new Set(allLayers(page.layers).filter((l) => !l.hidden).flatMap(usedLayers));
+  // and what those use in turn
+  for (let n = -1; n !== used.size;) { n = used.size; for (const l of allLayers(page.layers)) if (used.has(l.id)) for (const q of l.kind === 'folder' ? allLayers(l.children) : [l]) usedLayers(q).forEach((id) => used.add(id)); }
+  const wanted = (l: Layer): boolean => used.has(l.id) || (l.kind === 'folder' && l.children.some(wanted));
+  const names = new Map(allLayers(page.layers).map((l) => [l.id, l.name]));
+  const sources: Sources = {
+    pens: doc.pens.map((p) => p.id),
+    layer: (id) => {
+      if (!id) return null;
+      const got = known.get(id);
+      if (got) return got.paths;
+      throw new ToolError(!names.has(id) ? 'The layer this used is gone. Choose another.' : errors[id] ? `“${names.get(id)}”, which this uses, could not be drawn.` : `“${names.get(id)}” must be below this layer to be used by it, and hold some lines.`);
+    },
+    image: (ref: ImageRef) => {
+      if (!ref) return null;
+      const art = arts[ref.artId], got = art && pictureOf(art);
+      if (!got) throw new ToolError('The picture is missing. Choose it again.');
+      return got;
+    },
+  };
+  /** what the drawing depends on besides the settings: the lines of the layers used, and whether pictures have arrived */
+  const inputs = (l: Layer) => [usedLayers(l).map((id) => known.get(id)?.key ?? ''), 'params' in l ? Object.values(l.params).map((v) => { const id = v && typeof v === 'object' ? (v as { artId?: string }).artId : undefined; return id ? !!arts[id] : 0; }).filter(Boolean) : []];
 
   const run = async (layers: Layer[]): Promise<Item[]> => {
     let items: Item[] = [];
     for (const l of layers) {
-      if (l.hidden) continue;
+      if (l.hidden && !wanted(l)) continue;
+      const add = (item: Item) => { known.set(l.id, item); if (!l.hidden) items.push(item); const b = boundsOf(item.paths); if (b) bounds[l.id] = b; };
       if (l.kind === 'folder') {
         const inside = await run(l.children);
-        if (inside.length) { const one = joined(inside); items.push(one); const b = boundsOf(one.paths); if (b) bounds[l.id] = b; }
+        if (inside.length) add(joined(l.id, inside));
         continue;
       }
       if (l.kind === 'modifier') {
         const t = toolById(l.tool);
         if (t?.kind !== 'modifier' || !items.length) continue;
-        const input = l.scope === 'below' ? items[items.length - 1]! : joined(items);
-        const key = hashText(JSON.stringify([t.id, t.version, l.params, l.seed, about, input.key]));
-        const paths = await make(l, key, () => t.run(input.paths, cleanValues(t.params, l.params, doc.pens), contextFor(page, l.seed)));
+        // a layer the modifier uses as a guide is not itself changed
+        const guides = new Set(usedLayers(l)), free = items.filter((i) => !guides.has(i.id));
+        if (!free.length) continue;
+        const taken = l.scope === 'below' ? free.slice(-1) : free, input = joined(l.id, taken);
+        const key = hashText(JSON.stringify([t.id, t.version, l.params, l.seed, about, input.key, ...inputs(l)]));
+        const paths = await make(l, key, () => t.run(input.paths, cleanValues(t.params, l.params, doc.pens), contextFor(page, l.seed, sources)));
         if (!paths) continue;
-        items = l.scope === 'below' ? [...items.slice(0, -1), { key, paths }] : [{ key, paths }];
-        const b = boundsOf(paths); if (b) bounds[l.id] = b;
+        const rest = l.hidden ? items : items.filter((i) => !taken.includes(i));
+        items = rest;
+        add({ id: l.id, key, paths });
         continue;
       }
       let key: string, draw: () => Path[];
@@ -125,13 +171,12 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
       } else {
         const t = toolById(l.tool);
         if (t?.kind !== 'generator') continue;
-        key = hashText(JSON.stringify([t.id, t.version, l.params, l.seed, l.place, about]));
-        draw = () => placed(t.run(cleanValues(t.params, l.params, doc.pens), contextFor(page, l.seed)), l.place, page);
+        key = hashText(JSON.stringify([t.id, t.version, l.params, l.seed, l.place, about, ...inputs(l)]));
+        draw = () => placed(t.run(cleanValues(t.params, l.params, doc.pens), contextFor(page, l.seed, sources)), l.place, page);
       }
       const paths = await make(l, key, draw);
       if (!paths) continue;
-      items.push({ key, paths });
-      const b = boundsOf(paths); if (b) bounds[l.id] = b;
+      add({ id: l.id, key, paths });
     }
     return items;
   };

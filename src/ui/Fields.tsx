@@ -1,9 +1,11 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { findLayer, layersBefore } from '../doc/tree';
 import type { Pen } from '../doc/types';
-import type { NumberParam, Param } from '../tools/contract';
+import type { ImageParam, ImageRef, LayerParam, NumberParam, Param, PointsParam } from '../tools/contract';
 import { AngleDial } from './controls/AngleDial';
 import { ScrubInput } from './controls/ScrubInput';
-import { seal, useDoc, useStudio } from './store';
+import { readPicture, showPicture } from './picture';
+import { removePoint, say, seal, useDoc, usePage, usePicture, useStudio } from './store';
 
 const INCH = 25.4;
 /** A length as shown in the chosen unit, and read back; "2 in" and "50 mm" are understood in either. */
@@ -54,13 +56,57 @@ export function PenSelect({ value, onChange, label, none, id }: { value: string;
   );
 }
 
-export function ParamField({ p, value, onChange }: { p: Param; value: unknown; onChange: (v: unknown) => void }) {
+/** A layer lower in the stack. */
+function LayerField({ p, value, onChange, layer }: { p: LayerParam; value: string; onChange: (v: string) => void; layer: string }) {
+  const id = useId(), page = usePage(), below = layersBefore(page.layers, layer).reverse(), chosen = value ? findLayer(page.layers, value) : undefined;
+  return (
+    <Row label={p.label} hint={below.length ? p.hint : 'Put a layer below this one to use it here.'} id={id}>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{p.none}</option>
+        {value && !below.some((l) => l.id === value) && <option value={value}>{chosen ? `${chosen.name} (not below)` : 'A layer that is gone'}</option>}
+        {below.map((l) => <option key={l.id} value={l.id}>{l.name}{l.hidden ? ' (hidden)' : ''}</option>)}
+      </select>
+    </Row>
+  );
+}
+function PointsField({ p, name, value, onChange, layer }: { p: PointsParam; name: string; value: [number, number][]; onChange: (v: unknown) => void; layer: string }) {
+  const adding = useStudio((s) => s.adding?.layer === layer && s.adding.name === name), spot = useStudio((s) => (s.spot?.layer === layer && s.spot.name === name ? s.spot.index : null));
+  const moved = p.rest ? value.filter(([x, y]) => x || y).length : 0;
+  return (
+    <div className="row points"><span className="row-label" title={p.hint}>{p.label}</span>
+      <div className="row-value"><output>{p.rest ? `${moved} moved` : `${value.length} ${value.length === 1 ? 'point' : 'points'}`}</output></div>
+      <div className="buttons">
+        {!p.rest && <button aria-pressed={adding} onClick={() => useStudio.setState({ adding: adding ? null : { layer, name } })}>{adding ? 'Done adding' : 'Add points'}</button>}
+        {!p.rest && <button disabled={spot === null || value.length <= p.min} onClick={removePoint} title="Remove the point last touched (Delete)">Remove point</button>}
+        <button disabled={p.rest ? !moved : JSON.stringify(value) === JSON.stringify(p.default)} onClick={() => { onChange(p.default); useStudio.setState({ spot: null }); }}>Reset</button>
+      </div>
+      <p className="hint">{adding ? 'Click on the drawing.' : p.hint ?? 'Drag the handles on the drawing.'}</p>
+    </div>
+  );
+}
+function PictureField({ p, name, value, onChange, layer }: { p: ImageParam; name: string; value: ImageRef; onChange: (v: unknown) => void; layer: string }) {
+  const file = useRef<HTMLInputElement>(null), canvas = useRef<HTMLCanvasElement>(null), art = useStudio((s) => (value ? s.arts[value.artId] : undefined));
+  useEffect(() => { if (canvas.current && art?.picture) showPicture(canvas.current, art.picture); }, [art]);
+  const pick = async (f: File) => { try { await usePicture(layer, name, await readPicture(f)); } catch (e) { say(e instanceof Error ? e.message : 'The picture could not be read.', 'error'); } };
+  return (
+    <div className="row picture"><span className="row-label" title={p.hint}>{p.label}</span>
+      <div className="row-value">{art?.picture ? <canvas ref={canvas} aria-label="The chosen picture" role="img" /> : <output>{value ? 'Missing' : p.none}</output>}</div>
+      <div className="buttons"><button onClick={() => file.current!.click()}>{value ? 'Change…' : 'Choose a photo…'}</button>{value && <button onClick={() => onChange(null)}>Remove</button>}</div>
+      <input ref={file} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
+    </div>
+  );
+}
+
+export function ParamField({ p, name, layer, value, onChange }: { p: Param; name: string; layer: string; value: unknown; onChange: (v: unknown) => void }) {
   const id = useId();
   switch (p.type) {
     case 'number': return <NumberField p={p} value={value as number} onChange={onChange} />;
     case 'choice': return <Row label={p.label} hint={p.hint} id={id}><select id={id} value={value as string} onChange={(e) => onChange(e.target.value)}>{p.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>;
     case 'toggle': return <label className="check" title={p.hint}><input type="checkbox" checked={value as boolean} onChange={(e) => onChange(e.target.checked)} />{p.label}{p.hint && <span className="hint">{p.hint}</span>}</label>;
     case 'pen': return <Row label={p.label} hint={p.hint} id={id}><PenSelect id={id} label={p.label} value={value as string} onChange={onChange} /></Row>;
+    case 'layer': return <LayerField p={p} value={value as string} onChange={onChange} layer={layer} />;
+    case 'points': return <PointsField p={p} name={name} value={value as [number, number][]} onChange={onChange} layer={layer} />;
+    case 'image': return <PictureField p={p} name={name} value={value as ImageRef} onChange={onChange} layer={layer} />;
     case 'point': { const v = value as [number, number]; return <PairField label={p.label} value={v} onChange={onChange} />; }
   }
 }
