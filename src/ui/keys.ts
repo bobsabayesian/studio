@@ -1,6 +1,6 @@
 /** Every keyboard shortcut, in one list: it runs the keys and fills the sheet that shows them. */
 import { nudgeLayer } from '../doc/tree';
-import { abandon, chooseAll, copyChosen, drawingLayer, duplicateChosen, finish, groupChosen, nudge, paste, removeChosen, setSnaps, setTool, stepBack } from './drawing';
+import { abandon, chooseAll, copyChosen, drawingLayer, duplicateChosen, finish, groupChosen, joinChosen, nudge, paste, removeChosen, setSnaps, setTool, stepBack } from './drawing';
 import { changeLayers, duplicate, redoStep, remove, removePoint, say, seal, select, undoStep, useStudio, type Tool } from './store';
 
 /** What only a part of the page can do, put here by that part. */
@@ -12,12 +12,13 @@ const tool = (key: string, t: Tool, does: string): Binding => ({ section: 'Draw'
 const arrow = (e: KeyboardEvent) => { if (!shapes()) return false as const; const by = e.shiftKey ? 10 : e.altKey ? 0.1 : 1; nudge(e.key === 'ArrowLeft' ? [-by, 0] : e.key === 'ArrowRight' ? [by, 0] : e.key === 'ArrowUp' ? [0, -by] : [0, by]); return undefined; };
 
 export const BINDINGS: Binding[] = [
-  tool('H', 'hand', 'Hand: move the view'), tool('V', 'select', 'Select shapes and layers'), tool('A', 'points', 'Edit points'), tool('P', 'pen', 'Pen'), tool('N', 'pencil', 'Pencil'), tool('L', 'line', 'Line'), tool('C', 'arc', 'Arc'), tool('R', 'rect', 'Rectangle'), tool('O', 'oval', 'Oval'), tool('G', 'polygon', 'Polygon'), tool('S', 'star', 'Star'), tool('T', 'text', 'Text'),
+  tool('H', 'hand', 'Hand: move the view'), tool('V', 'select', 'Select shapes and layers'), tool('A', 'points', 'Edit points'), tool('P', 'pen', 'Pen'), tool('N', 'pencil', 'Pencil'), tool('L', 'line', 'Line'), tool('C', 'arc', 'Arc'), tool('R', 'rect', 'Rectangle'), tool('O', 'oval', 'Oval'), tool('G', 'polygon', 'Polygon'), tool('S', 'star', 'Star'), tool('T', 'text', 'Text'), tool('D', 'dimension', 'Dimension'), tool('K', 'cut', 'Cut a line'), tool('X', 'trim', 'Trim between crossings'),
   { section: 'Draw', keys: ['Enter'], does: 'Finish the line being drawn', run: () => (get().draft ? finish() : false) },
   { section: 'Shapes', keys: ['Mod A'], does: 'Choose every shape in the drawing', run: () => (drawingLayer() ? (get().tool !== 'points' && setTool('select'), chooseAll()) : false) },
   { section: 'Shapes', keys: ['Mod C'], does: 'Copy shapes', run: () => (shapes() && copyChosen() ? undefined : false) },
   { section: 'Shapes', keys: ['Mod X'], does: 'Cut shapes', run: () => { if (!shapes() || !copyChosen()) return false; useStudio.setState({ knots: [] }); removeChosen(); return undefined; } },
   { section: 'Shapes', keys: ['Mod V'], does: 'Paste shapes', run: () => paste() },
+  { section: 'Shapes', keys: ['J'], does: 'Join lines, or close one', run: () => { if (!shapes()) return false; joinChosen(); return undefined; } },
   { section: 'Shapes', keys: ['Mod G'], does: 'Group', run: () => (shapes() ? groupChosen('group') : false) },
   { section: 'Shapes', keys: ['Mod Shift G'], does: 'Ungroup', run: () => (shapes() ? groupChosen('apart') : false) },
   { section: 'Shapes', keys: ['←', '↑', '→', '↓'], does: 'Move shapes 1 mm (Shift 10 mm, Alt 0.1 mm)', run: arrow },

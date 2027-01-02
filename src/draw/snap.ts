@@ -1,22 +1,18 @@
 /** Pulling a point being placed to something nearby. Everything is in mm on the page. */
 import type { XY } from '../geo/paths';
-import { cubicOf, sides } from './edit';
-import { linesOf, toPath, type Shape } from './shapes';
-import { cubicAt } from '../geo/fitcurve';
+import { anchorsOf, linesOf, type Shape, type Tie } from './shapes';
 
 export type Mark = 'point' | 'middle' | 'crossing' | 'centre' | 'page' | 'grid';
-export interface Targets { points: { at: XY; kind: Mark }[]; /** every line, for finding crossings near the pointer */ lines: XY[][]; /** upright and level lines: the page's edges, margins and middle */ xs: number[]; ys: number[]; grid: number | null }
-export interface Snapped { at: XY; kind: Mark | null; /** the upright and level lines it was pulled to */ x?: number; y?: number }
+export interface Targets { points: { at: XY; kind: Mark; tie?: Tie }[]; /** every line, for finding crossings near the pointer */ lines: XY[][]; /** upright and level lines: the page's edges, margins and middle */ xs: number[]; ys: number[]; grid: number | null }
+export interface Snapped { at: XY; kind: Mark | null; /** the upright and level lines it was pulled to */ x?: number; y?: number; /** the point of a shape it is on */ tie?: Tie }
 
 export function targetsOf(shapes: Shape[], page: { widthMm: number; heightMm: number; marginMm: number } | null, grid: number | null, objects = true): Targets {
   const points: Targets['points'] = [], lines: XY[][] = [];
   if (objects) for (const s of shapes) {
+    // a measured length is not itself something to draw from
+    if (s.kind === 'dimension') continue;
     for (const l of linesOf(s, 0.02)) lines.push(l.closed ? [...l.pts, l.pts[0]!] : l.pts);
-    if (s.kind !== 'path') points.push({ at: s.at, kind: 'centre' });
-    const p = toPath(s);
-    if (!p) continue;
-    for (const k of p.knots) points.push({ at: k.at, kind: 'point' });
-    for (let i = 0; i < sides(p); i++) points.push({ at: cubicAt(cubicOf(p, i).c, 0.5), kind: 'middle' });
+    for (const { at, knot } of anchorsOf(s)) points.push({ at, kind: knot < 0 ? 'centre' : Number.isInteger(knot) ? 'point' : 'middle', tie: { shape: s.id, knot } });
   }
   if (!page) return { points, lines, xs: [], ys: [], grid };
   const { widthMm: w, heightMm: h, marginMm: m } = page;
@@ -41,7 +37,7 @@ const closest = (list: number[], v: number, reach: number): number | undefined =
 export function snap(p: XY, t: Targets, reach: number): Snapped {
   let best: Snapped | null = null, least = reach;
   // at the same distance a real point beats a crossing
-  for (const q of [...t.points, ...crossings(t.lines, p, reach).map((at) => ({ at, kind: 'crossing' as const }))]) { const d = Math.hypot(q.at[0] - p[0], q.at[1] - p[1]); if (d < least - 1e-6) { least = d; best = { at: q.at, kind: q.kind }; } }
+  for (const q of [...t.points, ...crossings(t.lines, p, reach).map((at): Targets['points'][number] => ({ at, kind: 'crossing' }))]) { const d = Math.hypot(q.at[0] - p[0], q.at[1] - p[1]); if (d < least - 1e-6) { least = d; best = { at: q.at, kind: q.kind, ...(q.tie ? { tie: q.tie } : {}) }; } }
   if (best) return best;
   const x = closest(t.xs, p[0], reach), y = closest(t.ys, p[1], reach), g = t.grid, on = (v: number) => (g ? Math.round(v / g) * g : v);
   return { at: [x ?? on(p[0]), y ?? on(p[1])], kind: x !== undefined || y !== undefined ? 'page' : g ? 'grid' : null, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}) };

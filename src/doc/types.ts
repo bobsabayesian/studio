@@ -14,14 +14,16 @@ export interface ArtLayer extends LayerBase { kind: 'art'; artId: string; place:
 export interface FolderLayer extends LayerBase { kind: 'folder'; children: Layer[] }
 /** Shapes drawn by hand, in mm from the middle of the page. */
 export interface DrawingLayer extends LayerBase { kind: 'drawing'; shapes: Shape[]; place: Placement }
-export type Layer = DrawingLayer | GeneratorLayer | ModifierLayer | ArtLayer | FolderLayer;
+/** A photo to draw over. It is only ever seen in the editor: nothing exported holds it. */
+export interface ReferenceLayer extends LayerBase { kind: 'reference'; artId: string; place: Placement; /** 0 to 1 */ opacity: number }
+export type Layer = DrawingLayer | ReferenceLayer | GeneratorLayer | ModifierLayer | ArtLayer | FolderLayer;
 
 export interface Page { id: string; widthMm: number; heightMm: number; marginMm: number; paper: string; cropToMargins: boolean; /** bottom first */ layers: Layer[] }
 /** The project. Several pages are allowed for from the start; the editor shows the first. */
 export interface Doc { format: 'studio'; version: 1; name: string; pens: Pen[]; pages: Page[] }
 
 /** Imported artwork, kept apart from the document (it can be large and never changes) under a hash of its content. */
-export interface Art { widthMm: number; heightMm: number; shapes: ArtShape[]; /** a photo a tool reads tones from: one byte a pixel, 0 black, in base64. It has no shapes. */ picture?: { w: number; h: number; data: string } }
+export interface Art { widthMm: number; heightMm: number; shapes: ArtShape[]; /** a photo a tool reads tones from: one byte a pixel, 0 black, in base64. It has no shapes. */ picture?: { w: number; h: number; data: string }; /** a photo in colour to draw over, as a picture file in base64. It has no shapes either. */ photo?: { type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string } }
 /** Path data in mm, with absolute M, L, C and Z only. A filled shape's sub-paths belong together, so holes stay holes. */
 export interface ArtShape { d: string; color: string; fill: boolean; evenOdd?: boolean }
 export type Arts = Record<string, Art>;
@@ -75,6 +77,10 @@ export function cleanDoc(raw: unknown): { doc: Doc; lost: string[] } | null {
     const base = { id: idOf(l.id), name: textOr(l.name, 'Layer'), ...(l.hidden === true ? { hidden: true } : {}), ...(l.locked === true ? { locked: true } : {}) };
     if (l.kind === 'folder') return [{ ...base, kind: 'folder', children: layers(l.children, depth + 1) }];
     if (l.kind === 'drawing') return [{ ...base, kind: 'drawing', shapes: cleanShapes(l.shapes, pens.map((p) => p.id), idOf), place: place(l.place) }];
+    if (l.kind === 'reference') {
+      if (typeof l.artId !== 'string' || !ART_ID.test(l.artId)) { lost.push(base.name); return []; }
+      return [{ ...base, kind: 'reference', artId: l.artId, place: place(l.place), opacity: numIn(l.opacity, 0.05, 1, 0.5) }];
+    }
     if (l.kind === 'art') {
       if (typeof l.artId !== 'string' || !ART_ID.test(l.artId)) { lost.push(base.name); return []; }
       const map = isObj(l.pens) ? Object.entries(l.pens).slice(0, 200).filter((e): e is [string, string] => typeof e[1] === 'string' && (e[1] === '' || pens.some((p) => p.id === e[1]))) : [];

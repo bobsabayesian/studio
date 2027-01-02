@@ -43,6 +43,9 @@ export interface Evaluated {
   parts: { id: string; paths: Path[] }[];
   /** where each layer's own lines are, before anything above changes them */
   bounds: Record<string, Bounds>;
+  /** what each layer drew by itself, before the page's edge; and for each modifier, the layers it changed */
+  made: ReadonlyMap<string, { paths: Path[] }>;
+  under: Record<string, string[]>;
 }
 export interface Hooks {
   /** called between layers; true stops the work */
@@ -95,7 +98,7 @@ function drawArt(l: ArtLayer, arts: Arts, doc: Doc, page: Page): Path[] {
 
 /** Draw a page: bottom to top, each modifier changing what is under it, then trimmed to the paper (or its margins). */
 export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache = new Cache(), hooks: Hooks = {}): Promise<Evaluated> {
-  const errors: Record<string, string> = {}, bounds: Record<string, Bounds> = {};
+  const under: Record<string, string[]> = {}, errors: Record<string, string> = {}, bounds: Record<string, Bounds> = {};
   const about = hashText(JSON.stringify([page.widthMm, page.heightMm, page.marginMm, doc.pens.map((p) => p.id)]));
 
   /** the layer's lines from the cache, or made now; null when the layer cannot be drawn */
@@ -145,7 +148,7 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
   const run = async (layers: Layer[]): Promise<Item[]> => {
     let items: Item[] = [];
     for (const l of layers) {
-      if (l.hidden && !wanted(l)) continue;
+      if (l.kind === 'reference' || (l.hidden && !wanted(l))) continue;
       const add = (item: Item) => { known.set(l.id, item); if (!l.hidden) items.push(item); const b = boundsOf(item.paths); if (b) bounds[l.id] = b; };
       if (l.kind === 'folder') {
         const inside = await run(l.children);
@@ -159,6 +162,7 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
         const guides = new Set(usedLayers(l)), free = items.filter((i) => !guides.has(i.id));
         if (!free.length) continue;
         const taken = l.scope === 'below' ? free.slice(-1) : free, input = joined(l.id, taken);
+        under[l.id] = taken.map((i) => i.id);
         const key = hashText(JSON.stringify([t.id, t.version, l.params, l.seed, about, input.key, ...inputs(l)]));
         const paths = await make(l, key, () => t.run(input.paths, cleanValues(t.params, l.params, doc.pens), contextFor(page, l.seed, sources)));
         if (!paths) continue;
@@ -173,7 +177,7 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
         draw = () => drawArt(l, arts, doc, page);
       } else if (l.kind === 'drawing') {
         key = hashText(JSON.stringify(['drawing', l.shapes, l.place, about]));
-        draw = () => placed(transformPaths(drawShapes(l.shapes, 0.02 / Math.max(1, l.place.scale)), translate(page.widthMm / 2, page.heightMm / 2)), l.place, page);
+        draw = () => placed(transformPaths(drawShapes(l.shapes, 0.02 / Math.max(1, l.place.scale), l.place.scale), translate(page.widthMm / 2, page.heightMm / 2)), l.place, page);
       } else {
         const t = toolById(l.tool);
         if (t?.kind !== 'generator') continue;
@@ -191,7 +195,7 @@ export async function evaluatePage(doc: Doc, page: Page, arts: Arts = {}, cache 
   const m = page.cropToMargins ? page.marginMm : 0;
   const paths = clipToBox(all.flatMap((i) => i.paths), { x0: m, y0: m, x1: page.widthMm - m, y1: page.heightMm - m });
   const apart = (i: Item): Item[] => (i.inside ? i.inside.flatMap(apart) : [i]);
-  return { paths, errors, bounds, parts: all.flatMap(apart) };
+  return { paths, errors, bounds, parts: all.flatMap(apart), made: known, under };
 }
 
 /** Shapes of different layers must not be taken for one shape. */

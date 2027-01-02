@@ -1,14 +1,17 @@
 import { create } from 'zustand';
 import { pushHistory, redo, sealHistory, startHistory, undo, type History } from '../doc/history';
-import { copyLayer, findLayer, insertAbove, removeLayer, updateLayer } from '../doc/tree';
-import { HOME, newDoc, newId, toolLayer, type Art, type Arts, type ArtLayer, type Doc, type Layer, type Page } from '../doc/types';
+import { copyLayer, findLayer, insertAbove, moveLayer, removeLayer, updateLayer } from '../doc/tree';
+import { HOME, newDoc, newId, toolLayer, type Art, type Arts, type ArtLayer, type Doc, type DrawingLayer, type Layer, type Page, type ReferenceLayer } from '../doc/types';
 import { Engine } from '../engine/client';
 import type { Drawing } from '../engine/protocol';
-import type { Shape } from '../draw/shapes';
+import type { PathShape, Shape } from '../draw/shapes';
+import { knotsThrough } from '../draw/fromLines';
+import { inverse, moved, tidy, toPage } from '../draw/shapes';
+import { contextFor } from '../engine/evaluate';
 import type { Snapped } from '../draw/snap';
-import type { Bounds, XY } from '../geo/paths';
+import { apply, translate, type Bounds, type XY } from '../geo/paths';
 import type { Face } from '../geo/strokefont';
-import { cleanValues } from '../tools/contract';
+import { cleanValues, type Mark } from '../tools/contract';
 import { toolById } from '../tools/registry';
 import type { Imported } from '../import/svg';
 import { artHash, matchPens } from '../import/svg';
@@ -17,7 +20,7 @@ export type Units = 'mm' | 'in';
 export type Saved = { ws: string; id: string; version: string; dirty: boolean };
 export type SaveState = 'browser' | 'saving' | 'saved' | 'waiting' | 'conflict' | 'offline' | 'refused';
 
-export type Tool = 'hand' | 'select' | 'points' | 'pen' | 'pencil' | 'line' | 'arc' | 'rect' | 'oval' | 'polygon' | 'star' | 'text';
+export type Tool = 'hand' | 'select' | 'points' | 'pen' | 'pencil' | 'line' | 'arc' | 'rect' | 'oval' | 'polygon' | 'star' | 'text' | 'dimension' | 'cut' | 'trim';
 
 interface State {
   history: History<Doc>;
@@ -47,12 +50,14 @@ interface State {
   hover: XY | null;
   /** what the pointer was pulled to */
   mark: Snapped | null;
+  /** the stretch a click would cut away */
+  doomed: PathShape | null;
   /** the box being dragged round things to choose them */
   band: Bounds | null;
   /** a text shape was just made: its words are to be typed */
   typing: boolean;
   /** how new shapes are made */
-  nib: { pen: string; sides: number; points: number; depth: number; size: number; face: Face };
+  nib: { pen: string; sides: number; points: number; depth: number; size: number; face: Face; /** the lettering of measured lengths, mm */ label: number };
   snaps: { rulers: boolean; grid: boolean; gridMm: number; objects: boolean };
 }
 const pref = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -63,11 +68,11 @@ function readSnaps(): State['snaps'] {
   try { const v = JSON.parse(pref('studio.snaps') ?? '{}') as Partial<State['snaps']>, on = (k: 'rulers' | 'grid' | 'objects') => (typeof v[k] === 'boolean' ? v[k] : SNAPS[k]); return { rulers: on('rulers'), grid: on('grid'), objects: on('objects'), gridMm: typeof v.gridMm === 'number' && v.gridMm >= 0.5 && v.gridMm <= 200 ? v.gridMm : SNAPS.gridMm }; } catch { return { ...SNAPS }; }
 }
 /** nothing chosen, and nothing under way */
-const IDLE = { spot: null, adding: null, chosen: [], knots: [], draft: null, hover: null, mark: null, band: null, typing: false };
+const IDLE = { spot: null, adding: null, chosen: [], knots: [], draft: null, hover: null, mark: null, doomed: null, band: null, typing: false };
 
 export const useStudio = create<State>(() => ({
   history: startHistory(newDoc()), arts: {}, selected: 'page', drawing: null, drawnDoc: null, busySince: null,
-  units: pref('studio.units') === 'in' ? 'in' : 'mm', saved: null, saveState: 'browser', notice: null, ...IDLE, tool: 'hand', nib: { pen: '', sides: 6, points: 5, depth: 0.5, size: 8, face: 'sans' }, snaps: readSnaps(),
+  units: pref('studio.units') === 'in' ? 'in' : 'mm', saved: null, saveState: 'browser', notice: null, ...IDLE, tool: 'hand', nib: { pen: '', sides: 6, points: 5, depth: 0.5, size: 8, face: 'sans', label: 3 }, snaps: readSnaps(),
 }));
 const { setState: set, getState: get } = useStudio;
 
@@ -139,6 +144,39 @@ export async function addArt(name: string, { art, colors }: Imported) {
   const layer: ArtLayer = { id: newId(), name: name.slice(0, 80) || 'Artwork', kind: 'art', artId: id, place: { ...HOME }, pens: matchPens(colors.map((c) => c.color), docNow().pens), fill: outlined ? 'outline' : 'both', hatchMm: 0.8, hatchDeg: 45 };
   place(layer);
 }
+/** A photo to draw over, as large as fits inside the margins, under everything else. */
+export async function addReference(name: string, art: Art) {
+  const artId = await artHash(art), page = pageNow();
+  set((s) => ({ arts: { ...s.arts, [artId]: art } }));
+  const scale = Math.min((page.widthMm - 2 * page.marginMm) / art.widthMm, (page.heightMm - 2 * page.marginMm) / art.heightMm);
+  const layer: ReferenceLayer = { id: newId(), name: name.slice(0, 80) || 'Reference', kind: 'reference', artId, place: { ...HOME, scale }, opacity: 0.5 };
+  changeLayers((ls) => [layer, ...ls]);
+  select(layer.id);
+}
+/** What a layer draws now, as a Drawing layer above it that can be edited point by point. The layers it came from are hidden, not removed. */
+export async function turnIntoDrawing(id: string): Promise<boolean> {
+  await engine.settled();
+  const was = pageNow(), l = findLayer(was.layers, id);
+  if (!l) return false;
+  const got = await engine.shapes(id);
+  if ('error' in got) { say(got.error, 'error'); return false; }
+  if (pageNow() !== was) { say('The drawing changed meanwhile. Try again.', 'error'); return false; }
+  const layer: DrawingLayer = { id: newId(), name: `${l.name}, drawn`.slice(0, 80), kind: 'drawing', place: { ...HOME }, shapes: got.shapes.map((s) => tidy(moved(s, translate(-was.widthMm / 2, -was.heightMm / 2)))) };
+  changeLayers((ls) => insertAbove(got.from.reduce((q, k) => updateLayer(q, k, (o) => ({ ...o, hidden: true })), ls), id, layer));
+  select(layer.id);
+  say(`${got.shapes.length.toLocaleString('en')} ${got.shapes.length === 1 ? 'shape' : 'shapes'} to edit. ${got.from.length > 1 ? 'The layers it came from are' : 'The layer it came from is'} hidden.`);
+  return true;
+}
+/** The knife's own line as a path in a drawing under it, with curve handles. The drawing is hidden, so the cut itself is not plotted. */
+export function knifeToDrawing(id: string) {
+  const l = findLayer(pageNow().layers, id);
+  if (l?.kind !== 'modifier' || l.tool !== 'knife') return;
+  const v = cleanValues(toolById('knife')!.params, l.params, docNow().pens) as unknown as { line: XY[]; smooth: boolean }, knots = v.smooth ? knotsThrough(v.line) : v.line.map((at) => ({ at }));
+  const cut: DrawingLayer = { id: newId(), name: 'Cut', kind: 'drawing', hidden: true, place: { ...HOME }, shapes: [tidy({ id: newId(), kind: 'path', pen: docNow().pens[0]!.id, closed: false, knots })] };
+  changeLayers((ls) => updateLayer(moveLayer(insertAbove(ls, id, cut), cut.id, id, 'below'), id, (q) => ({ ...q, params: { ...l.params, cutter: cut.id } }) as Layer));
+  select(cut.id);
+  set({ tool: 'points', chosen: [cut.shapes[0]!.id] });
+}
 export function duplicate(id: string) {
   const l = findLayer(pageNow().layers, id);
   if (!l) return;
@@ -166,6 +204,22 @@ export function addPoint(id: string, name: string, at: XY) {
   seal();
   set({ spot: { layer: id, name, index: to } });
 }
+/** A click on the drawing for a setting made of cells: the cell under it changes. `at` is in mm from the page's middle. */
+export function pressCell(id: string, name: string, at: XY): boolean {
+  const l = findLayer(pageNow().layers, id), t = l && 'tool' in l ? toolById(l.tool) : undefined, p = t?.params[name];
+  if (!l || !t || !('params' in l) || p?.type !== 'marks') return false;
+  const page = pageNow(), values = cleanValues(t.params, l.params, docNow().pens) as unknown as Record<string, unknown>, now = values[name] as Mark[];
+  // the layer may have been moved, turned or scaled
+  const [x, y] = l.kind === 'generator' ? apply(inverse(toPage(l.place, page.widthMm, page.heightMm)), [at[0] + page.widthMm / 2, at[1] + page.heightMm / 2]) : at;
+  const got = p.press(values, contextFor(page, l.seed), [x + page.widthMm / 2, y + page.heightMm / 2]);
+  if (!got) return true;
+  const rest = now.filter(([i, j]) => i !== got[0] || j !== got[1]);
+  if (rest.length >= p.max) { say(`At most ${p.max.toLocaleString('en')} can be set by hand.`); return true; }
+  setParam(id, name, [...rest, got]); seal();
+  return true;
+}
+/** Start or stop clicking on the drawing for a setting. The hand is the tool whose clicks do that. */
+export const setAdding = (adding: State['adding']) => set({ adding, ...(adding ? { tool: 'hand' as const } : {}) });
 /** Take away the point last touched. False when there is none, or none to spare. */
 export function removePoint(): boolean {
   const s = get().spot, got = s && s.layer === get().selected ? pointsOf(s.layer, s.name) : null;

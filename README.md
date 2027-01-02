@@ -9,8 +9,8 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 | Generators | |
 |---|---|
 | Curves | Spirograph, Orbital Weave, Flow Field, Light Ray Trace, Contour Bloom, Ribbon Fold, Gravity Well, Organic Fronds, Fractal Atlas |
-| Patterns | Moiré Curtain, Truchet Tiles, Circle Packing, Pattern Maker, Cellular Mosaic, Pebble Garden, Pixel Drift, Cellular Automata |
-| Tiles | Aperiodic Tiles (Penrose, Ammann-Beenker, Spectre), Rosette Tiles |
+| Patterns | Moiré Curtain, Truchet Tiles, Circle Packing, Pattern Maker, Cellular Mosaic, Pebble Garden, Pixel Drift, Cellular Automata, Ribbon Grid |
+| Tiles | Tile Pattern, Aperiodic Tiles (Penrose, Ammann-Beenker, Spectre), Rosette Tiles |
 | Layouts | Text Sequence, Data, Technical Layout, Signal Flow, Control Panel, Double Take |
 
 | Modifiers | |
@@ -21,7 +21,13 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 | Warp | Warp, Lens, Polar Wrap, Vortex, Ripples |
 | Cut | Shatter, Knife, Split, Decoder Wheel |
 
-**Drawing by hand.** The toolbar beside the page has Select, Points, Pen, Pencil, Line, Arc, Rectangle, Oval, Polygon, Star and Text. What they draw goes into the chosen Drawing layer, or a new one, and stays editable: curves keep their handles, and a rounded corner keeps its radius when it moves. A Drawing layer can be changed by modifiers and used as a guide like any other. Points snap to shapes, the page and an optional grid; hold Alt to place freely. Press `?` for every shortcut.
+**Drawing by hand.** The toolbar beside the page has Select, Points, Pen, Pencil, Line, Arc, Rectangle, Oval, Polygon, Star, Text, Dimension, Cut and Trim. What they draw goes into the chosen Drawing layer, or a new one, and stays editable: curves keep their handles, and a rounded corner keeps its radius when it moves. A Drawing layer can be changed by modifiers and used as a guide like any other. Points snap to shapes, the page and an optional grid; hold Alt to place freely. Press `?` for every shortcut.
+
+**Dimension** shows the true length on paper, and follows the points it was snapped to. **Cut** opens a line where you click; **Trim** takes away the stretch up to the lines that cross it. *Join ends* and *Smooth* are in the panel.
+
+**Turn into drawing** makes an editable copy of what any layer draws, and hides the original. A drawing holds up to 3,000 shapes and 15,000 points. Knife can do the same with its cut: *Edit the cut as a drawing*.
+
+**Tiles by hand.** In Tile Pattern, drag between the marks on the tile to design it. In Truchet Tiles, *Turn tiles* lets you click a tile to turn it, and it stays that way whatever the seed.
 
 **Using another layer.** Some tools take a layer lower in the stack as a guide: a path to follow, a shape to pack, cut round or flow round. Hide the guide to use it without plotting it. A modifier that uses a guide leaves the guide itself unchanged.
 
@@ -31,7 +37,7 @@ A project is a page, a set of pens and a stack of layers. A **generator** draws 
 
 **Lettering.** Words are drawn with single strokes, in the Hershey fonts.
 
-**Photos.** Image Overlay takes a JPEG, PNG or WebP. Only its grey tones are kept, at most 640 px on the longer side.
+**Photos.** Image Overlay takes a JPEG, PNG or WebP. Only its grey tones are kept, at most 640 px on the longer side. Or choose *Draw over it* when importing: the photo then lies under the drawing in colour, at most 1,800 px on the longer side. It is saved with your work, in the browser and in a workspace, and is never in an exported SVG or PNG, nor in the project inside the SVG.
 
 ## Run it
 

@@ -11,10 +11,10 @@ import { Inspector } from './Inspector';
 import { onKey, parts } from './keys';
 import { Layers } from './Layers';
 import { Shortcuts } from './Shortcuts';
-import { readPicture } from './picture';
+import { readPhoto, readPicture } from './picture';
 import { Projects } from './Projects';
 import { openFile, openProject, projectIn, saveAsNew, saveNow, settle, start, startNew } from './saving';
-import { addArt, addTool, docNow, engine, pageNow, redoStep, say, seal, setPref, undoStep, useDoc, usePage, usePicture, useStudio, type SaveState } from './store';
+import { addArt, addReference, addTool, docNow, engine, pageNow, redoStep, say, seal, setPref, undoStep, useDoc, usePage, usePicture, useStudio, type SaveState } from './store';
 import { toolById } from '../tools/registry';
 
 const STATES: Record<SaveState, string> = { browser: 'In this browser only', saving: 'Saving…', saved: 'Saved', waiting: 'Saving soon…', conflict: 'Changed elsewhere', offline: 'Offline, will try again', refused: 'Not saved' };
@@ -37,10 +37,18 @@ export function App() {
     setAsk({ title: 'Keep this project?', text: s.saved ? 'Its latest changes could not be saved to the workspace.' : `“${s.history.now.name}” is only in this browser, and opening another project replaces it.`, options: [
       [s.saved ? 'Save as a new project' : 'Save to workspace first', async () => { await saveAsNew(); if (useStudio.getState().saveState === 'saved') await what(); }], ['Replace it', what]] });
   };
-  /** A photo goes to the chosen layer when it takes one, and otherwise to a new Image Overlay. */
-  const addPhoto = async (f: File) => {
+  /** the chosen layer's setting that takes a photo */
+  const nameIn = () => { const l = findLayer(pageNow().layers, useStudio.getState().selected), t = l && 'tool' in l ? toolById(l.tool) : undefined; return Object.entries(t?.params ?? {}).find(([, p]) => p.type === 'image')?.[0]; };
+  /** A photo goes to the chosen layer when it takes one. Otherwise it can be drawn over, or shade what is there. */
+  const addPhoto = (f: File) => {
+    if (nameIn()) return shadeWith(f);
+    const trace = async () => { try { await addReference(f.name.replace(/\.\w+$/, ''), await readPhoto(f)); } catch (e) { say(e instanceof Error ? e.message : 'The picture could not be read.', 'error'); } };
+    setAsk({ title: 'What is this photo for?', text: 'Draw over it by hand: it lies under your drawing and is never exported. Or let its light and dark decide where lines are drawn.', options: [['Draw over it', trace], ['Shade lines with it', () => shadeWith(f)]] });
+    return undefined;
+  };
+  const shadeWith = async (f: File) => {
     try {
-      const art = await readPicture(f), nameIn = () => { const l = findLayer(pageNow().layers, useStudio.getState().selected), t = l && 'tool' in l ? toolById(l.tool) : undefined; return Object.entries(t?.params ?? {}).find(([, p]) => p.type === 'image')?.[0]; };
+      const art = await readPicture(f);
       if (!nameIn()) { if (!pageNow().layers.length) addTool('moire-curtain'); addTool('image-overlay'); }
       await usePicture(useStudio.getState().selected, nameIn()!, art);
     } catch (e) { say(e instanceof Error ? e.message : 'The picture could not be read.', 'error'); }
@@ -94,7 +102,7 @@ export function App() {
       <main>
         <Canvas />
         {ready && idle && !page.layers.length && <div className="start"><h1>Start a drawing</h1><p>Add a generator to draw lines, then stack modifiers on top to change them.</p>
-          <div className="buttons"><button className="primary" onClick={() => setOpen('tools')}>Browse tools</button><button onClick={() => addTool('flow-field')}>Flow field</button><button onClick={() => addTool('spirograph')}>Spirograph</button><button onClick={() => setTool('pencil')}>Draw by hand</button><button onClick={pickFile}>Import SVG</button></div></div>}
+          <div className="buttons"><button className="primary" onClick={() => setOpen('tools')}>Browse tools</button><button onClick={() => addTool('flow-field')}>Flow field</button><button onClick={() => addTool('spirograph')}>Spirograph</button><button onClick={() => setTool('pencil')}>Draw by hand</button><button onClick={pickFile}>Import SVG or photo</button></div></div>}
         <div className="counts" title="As exported. Order the lines with your own optimiser to cut down the travel.">{counts && page.layers.length > 0 && <><span><b>{counts.paths.toLocaleString()}</b> paths</span><span><b>{counts.points.toLocaleString()}</b> points</span><span><b>{counts.lifts.toLocaleString()}</b> pen lifts</span><span><b>{(counts.lengthMm / 1000).toFixed(1)}</b> m of line</span><span className="soft">not optimised</span></>}{stale && <span className="stale" role="status">Stopped: this is the drawing before your last change. <button onClick={() => engine.draw(docNow())}>Draw again</button></span>}</div>
       </main>
       <Inspector />

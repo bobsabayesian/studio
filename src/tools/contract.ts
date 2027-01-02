@@ -25,10 +25,17 @@ export interface ImageParam extends Common { type: 'image'; none: string }
 export interface TextParam extends Common { type: 'text'; default: string; max: number; lines?: boolean; table?: boolean }
 /** `artId` is the name the server looks for when it clears away files no project uses */
 export type ImageRef = { artId: string } | null;
-export type Param = NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam | LayerParam | PointsParam | ImageParam | TextParam;
+/** Places on the edge of a tile joined in pairs, by number. They are joined by dragging on a picture of the tile, which the tool describes. */
+export type Link = [number, number];
+export interface TileFace { corners: XY[]; ports: XY[]; draw(links: Link[]): XY[][] }
+export interface LinksParam extends Common { type: 'links'; max: number; /** the tile, one unit to a side */ face(p: Record<string, unknown>): TileFace; /** the joins the tool chooses when there are none by hand */ start(p: Record<string, unknown>, ctx: Ctx): Link[] }
+/** Cells set by hand, as [column, row, state]: a click on the drawing changes the one under it */
+export type Mark = [number, number, number];
+export interface MarksParam extends Common { type: 'marks'; max: number; press(p: Record<string, unknown>, ctx: Ctx, at: XY): Mark | null }
+export type Param = LinksParam | MarksParam | NumberParam | ChoiceParam | ToggleParam | PenParam | PointParam | LayerParam | PointsParam | ImageParam | TextParam;
 export type Params = Record<string, Param>;
 
-type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : P extends LayerParam ? string : P extends PointsParam ? XY[] : P extends ImageParam ? ImageRef : P extends TextParam ? string : never;
+type ValueOf<P> = P extends NumberParam ? number : P extends ChoiceParam<infer T> ? T : P extends ToggleParam ? boolean : P extends PenParam ? string : P extends PointParam ? XY : P extends LayerParam ? string : P extends PointsParam ? XY[] : P extends ImageParam ? ImageRef : P extends LinksParam ? Link[] : P extends MarksParam ? Mark[] : P extends TextParam ? string : never;
 export type Values<P extends Params> = { [K in keyof P]: ValueOf<P[K]> };
 
 export const num = (label: string, def: number, min: number, max: number, step = 1, unit?: NumberParam['unit'], more: Partial<NumberParam> = {}): NumberParam => ({ type: 'number', label, default: def, min, max, step, ...(unit ? { unit } : {}), ...more });
@@ -43,6 +50,9 @@ export const layer = (label: string, none: string, more: Partial<Common> = {}): 
 export const points = (label: string, def: XY[], more: Partial<PointsParam> = {}): PointsParam => ({ type: 'points', label, default: def, min: 0, max: 200, ...more });
 export const image = (label: string, none: string, more: Partial<Common> = {}): ImageParam => ({ type: 'image', label, none, ...more });
 export const text = (label: string, def: string, more: Partial<TextParam> = {}): TextParam => ({ type: 'text', label, default: def, max: 200, ...more });
+
+export const links = (label: string, more: Omit<LinksParam, 'type' | 'label' | 'max'>): LinksParam => ({ type: 'links', label, max: 100, ...more });
+export const marks = (label: string, press: MarksParam['press'], more: Partial<Common> = {}): MarksParam => ({ type: 'marks', label, max: 2000, press, ...more });
 
 /** A picture's darkness at a place on it, 0 white to 1 black; u and v run from 0 to 1 across and down. */
 export interface Picture { aspect: number; dark(u: number, v: number): number }
@@ -89,6 +99,7 @@ export type Tool = Generator | Modifier;
 export const generator = <P extends Params>(t: Omit<Generator<P>, 'kind'>): Generator => ({ kind: 'generator', ...t }) as unknown as Generator;
 export const modifier = <P extends Params>(t: Omit<Modifier<P>, 'kind'>): Modifier => ({ kind: 'modifier', ...t }) as unknown as Modifier;
 
+const whole = (v: unknown, n: number): v is number[] => Array.isArray(v) && v.length === n && v.every((q) => Number.isInteger(q) && q >= 0 && q < 1000);
 const isPoint = (v: unknown): v is XY => Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e5);
 
 /** Settings made safe: anything missing, of the wrong kind or out of range becomes something the tool can use. */
@@ -106,6 +117,8 @@ export function cleanValues(params: Params, raw: unknown, pens: readonly { id: s
       case 'points': { const q = Array.isArray(v) ? v.filter(isPoint).slice(0, p.max) : []; out[key] = Array.isArray(v) && q.length >= p.min && (!p.rest || q.length === p.default.length) ? q : p.default; break; }
       case 'text': out[key] = typeof v === 'string' ? v.slice(0, p.max) : p.default; break;
       case 'layer': out[key] = typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : ''; break;
+      case 'links': out[key] = (Array.isArray(v) ? v : []).filter((q): q is Link => whole(q, 2) && q[0] !== q[1]).slice(0, p.max); break;
+      case 'marks': out[key] = (Array.isArray(v) ? v : []).filter((q): q is Mark => whole(q, 3)).slice(0, p.max); break;
       case 'image': { const id = (v as ImageRef | undefined)?.artId; out[key] = typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) ? { artId: id } : null; break; }
     }
   }

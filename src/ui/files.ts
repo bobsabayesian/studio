@@ -1,4 +1,4 @@
-import { allLayers, updateLayer } from '../doc/tree';
+import { allLayers, updateLayer, withoutReferences } from '../doc/tree';
 import type { Doc, ModifierLayer, Page } from '../doc/types';
 import { evaluatePage } from '../engine/evaluate';
 import { clipToBox, transformPaths, translate, type XY } from '../geo/paths';
@@ -25,7 +25,9 @@ async function finished() {
   return { drawing, doc };
 }
 export async function svgText(curves: boolean): Promise<{ text: string; doc: Doc }> {
-  const { drawing, doc } = await finished(), { arts } = useStudio.getState();
+  const { drawing, doc: whole } = await finished(), { arts } = useStudio.getState();
+  // a photo drawn over is its owner's: a file that is passed on must not hold it
+  const doc: Doc = { ...whole, pages: whole.pages.map((p) => ({ ...p, layers: withoutReferences(p.layers) })) };
   const used = Object.fromEntries(artIds(doc).flatMap((id) => (arts[id] ? [[id, arts[id]]] : [])));
   return { text: writeSvg(unpackPlot(drawing.plot), doc, pageNow(), { curves, project: { doc, arts: used } }), doc };
 }

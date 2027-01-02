@@ -74,6 +74,8 @@ exports[`every tool > recolor draws what it always has 1`] = `"1:95417jloru"`;
 
 exports[`every tool > ribbon-fold draws what it always has 1`] = `"1:27bm35hv5cv"`;
 
+exports[`every tool > ribbon-grid draws what it always has 1`] = `"1:1p0ftxuelbt"`;
+
 exports[`every tool > ripples draws what it always has 1`] = `"1:26qk70bk7yl"`;
 
 exports[`every tool > rosette-tiles draws what it always has 1`] = `"1:1b9lymbvmm"`;
@@ -97,6 +99,8 @@ exports[`every tool > stitch draws what it always has 1`] = `"1:duvqf2nw0p"`;
 exports[`every tool > technical-layout draws what it always has 1`] = `"1:nu7og3qjrs"`;
 
 exports[`every tool > text-sequence draws what it always has 1`] = `"1:b3j4zv2xy"`;
+
+exports[`every tool > tile-pattern draws what it always has 1`] = `"1:10phngr1pvy"`;
 
 exports[`every tool > truchet draws what it always has 1`] = `"1:266baktd4qt"`;
 

@@ -1,14 +1,14 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { findLayer, layersBefore } from '../doc/tree';
 import type { Pen } from '../doc/types';
 import { contextFor } from '../engine/evaluate';
-import { cleanValues, type ImageParam, type ImageRef, type LayerParam, type NumberParam, type Param, type PointsParam, type TextParam } from '../tools/contract';
+import { cleanValues, type ImageParam, type ImageRef, type LayerParam, type Link, type LinksParam, type Mark, type MarksParam, type NumberParam, type Param, type PointsParam, type TextParam } from '../tools/contract';
 import { toolById } from '../tools/registry';
 import { readTable } from '../tools/table';
 import { AngleDial } from './controls/AngleDial';
 import { ScrubInput } from './controls/ScrubInput';
 import { readPicture, showPicture } from './picture';
-import { removePoint, say, seal, useDoc, usePage, usePicture, useStudio } from './store';
+import { removePoint, say, seal, setAdding, useDoc, usePage, usePicture, useStudio } from './store';
 
 const INCH = 25.4;
 /** A length as shown in the chosen unit, and read back; "2 in" and "50 mm" are understood in either. */
@@ -102,11 +102,47 @@ function PointsField({ p, name, value, onChange, layer }: { p: PointsParam; name
       <div className="row-value"><output>{p.rest ? `${moved} moved` : p.from && !value.length ? 'automatic' : `${value.length} ${value.length === 1 ? 'point' : 'points'}`}</output></div>
       <div className="buttons">
         {p.from && !value.length && <button onClick={take}>Move by hand</button>}
-        {!p.rest && (!p.from || value.length > 0) && <button aria-pressed={adding} onClick={() => useStudio.setState({ adding: adding ? null : { layer, name } })}>{adding ? 'Done adding' : 'Add points'}</button>}
+        {!p.rest && (!p.from || value.length > 0) && <button aria-pressed={adding} onClick={() => setAdding(adding ? null : { layer, name })}>{adding ? 'Done adding' : 'Add points'}</button>}
         {!p.rest && (!p.from || value.length > 0) && <button disabled={spot === null || value.length <= p.min} onClick={removePoint} title="Remove the point last touched (Delete)">Remove point</button>}
         <button disabled={p.rest ? !moved : JSON.stringify(value) === JSON.stringify(p.default)} onClick={() => { onChange(p.default); useStudio.setState({ spot: null }); }}>Reset</button>
       </div>
       <p className="hint">{adding ? 'Click on the drawing.' : p.hint ?? 'Drag the handles on the drawing.'}</p>
+    </div>
+  );
+}
+/** Cells of the drawing set by clicking them. */
+function MarksField({ p, name, value, onChange, layer }: { p: MarksParam; name: string; value: Mark[]; onChange: (v: unknown) => void; layer: string }) {
+  const adding = useStudio((s) => s.adding?.layer === layer && s.adding.name === name);
+  return (
+    <div className="row points"><span className="row-label" title={p.hint}>{p.label}</span>
+      <div className="row-value"><output>{value.length || 'none'}</output></div>
+      <div className="buttons"><button aria-pressed={adding} onClick={() => setAdding(adding ? null : { layer, name })}>{adding ? 'Done' : 'Turn tiles'}</button><button disabled={!value.length} onClick={() => onChange([])}>Let all go</button></div>
+      <p className="hint">{adding ? 'Click a tile to turn it and keep it.' : p.hint}</p>
+    </div>
+  );
+}
+/** A tile whose marks are joined by dragging from one to another. */
+function LinksField({ p, value, all, onChange, layer }: { p: LinksParam; value: Link[]; all: Record<string, unknown>; onChange: (v: unknown) => void; layer: string }) {
+  const page = usePage(), svg = useRef<SVGSVGElement>(null), [from, setFrom] = useState<number | null>(null), [at, setAt] = useState<[number, number] | null>(null);
+  const face = p.face(all), n = face.ports.length, l = findLayer(page.layers, layer), own = value.filter(([a, b]) => a < n && b < n), auto = !own.length, list = auto ? p.start(all, contextFor(page, l && 'seed' in l ? l.seed : 1)) : own, loose = face.ports.filter((_, i) => !list.some((q) => q.includes(i))).length;
+  const xs = face.corners.map((c) => c[0]), ys = face.corners.map((c) => c[1]), x0 = Math.min(...xs) - 0.12, y0 = Math.min(...ys) - 0.12, w = Math.max(...xs) + 0.12 - x0, h = Math.max(...ys) + 0.12 - y0;
+  const place = (e: React.PointerEvent): [number, number] => { const r = svg.current!.getBoundingClientRect(), k = Math.min(r.width / w, r.height / h); return [x0 + (e.clientX - r.left - (r.width - w * k) / 2) / k, y0 + (e.clientY - r.top - (r.height - h * k) / 2) / k]; };
+  const nearest = ([x, y]: [number, number], reach: number) => { let best = -1, least = reach; face.ports.forEach((q, i) => { const d = Math.hypot(q[0] - x, q[1] - y); if (d < least) { least = d; best = i; } }); return best; };
+  const set = (v: Link[]) => { onChange(v); seal(); }, reach = (w * 22) / 200;
+  const end = (to: number) => { if (from !== null && to >= 0 && to !== from) { if (!list.some((q) => q.includes(from) && q.includes(to))) set([...list, [from, to]]); setFrom(null); setAt(null); return true; } return false; };
+  return (
+    <div className="row links"><span className="row-label" title={p.hint}>{p.label}</span>
+      <div className="row-value"><output>{auto ? 'automatic' : `${own.length} ${own.length === 1 ? 'line' : 'lines'}`}</output></div>
+      <svg ref={svg} viewBox={`${x0} ${y0} ${w} ${h}`} role="group" aria-label={`${p.label}: a tile with ${n} marks`}
+        onPointerDown={(e) => { const q = place(e), i = nearest(q, reach); if (i < 0) { setFrom(null); setAt(null); return; } e.currentTarget.setPointerCapture(e.pointerId); if (!end(i)) { setFrom(from === i ? null : i); setAt(q); } }}
+        onPointerMove={(e) => { if (from !== null) setAt(place(e)); }} onPointerUp={(e) => { if (from !== null) { const i = nearest(place(e), reach); if (i !== from) { if (!end(i)) { setFrom(null); setAt(null); } } } }}>
+        <polygon points={face.corners.map((c) => c.join()).join(' ')} />
+        {list.map((q, i) => { const d = face.draw([q]).map((s) => `M${s.map((v) => v.map((k) => k.toFixed(4)).join(' ')).join('L')}`).join(''); return <g key={q.join()} className="link" role="button" tabIndex={0} aria-label={`Take away the line from mark ${q[0] + 1} to ${q[1] + 1}`} onClick={() => set(list.filter((_, j) => j !== i))} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(list.filter((_, j) => j !== i)); } }}><path className="reach" d={d} /><path d={d} /></g>; })}
+        {from !== null && at && <line x1={face.ports[from]![0]} y1={face.ports[from]![1]} x2={at[0]} y2={at[1]} />}
+        {face.ports.map((q, i) => <circle key={i} className={i === from ? 'on' : ''} cx={q[0]} cy={q[1]} r={w * 0.022} />)}
+      </svg>
+      <div className="buttons"><button onClick={() => set(p.start(all, contextFor(page, 1 + Math.floor(Math.random() * 99_999))))}>Another design</button><button disabled={auto} onClick={() => set([])}>Automatic</button></div>
+      <p className="hint">{loose ? `${loose} ${loose === 1 ? 'mark is' : 'marks are'} not joined, so lines will stop there.` : p.hint}</p>
     </div>
   );
 }
@@ -134,6 +170,8 @@ export function ParamField({ p, name, layer, value, all, onChange }: { p: Param;
     case 'pen': return <Row label={p.label} hint={p.hint} id={id}><PenSelect id={id} label={p.label} value={value as string} onChange={onChange} /></Row>;
     case 'layer': return <LayerField p={p} value={value as string} onChange={onChange} layer={layer} />;
     case 'points': return <PointsField p={p} name={name} value={value as [number, number][]} onChange={onChange} layer={layer} />;
+    case 'marks': return <MarksField p={p} name={name} value={value as Mark[]} onChange={onChange} layer={layer} />;
+    case 'links': return <LinksField p={p} value={value as Link[]} all={all} onChange={onChange} layer={layer} />;
     case 'image': return <PictureField p={p} name={name} value={value as ImageRef} onChange={onChange} layer={layer} />;
     case 'point': { const v = value as [number, number]; return <PairField label={p.label} value={v} onChange={onChange} />; }
   }

@@ -3,6 +3,8 @@ import { circlePacking } from './generators/circles';
 import { flowField } from './generators/flowfield';
 import { moireCurtain } from './generators/moire';
 import { spirograph } from './generators/spirograph';
+import { ribbonGrid } from './generators/ribbongrid';
+import { tilePattern } from './generators/tilepattern';
 import { truchet } from './generators/truchet';
 import { orbitalWeave } from './generators/weave';
 import { contourBloom, gravityWell, ribbonFold } from './generators/curves';
@@ -29,8 +31,8 @@ import { lens, polarWrap, ripples, vortex, warp } from './modifiers/warp';
 /** Every tool, once. The menus, the search and the settings panels are all made from this list. */
 export const TOOLS: readonly Tool[] = [
   spirograph, orbitalWeave, flowField, lightRays, contourBloom, ribbonFold, gravityWell, organicFronds, fractalAtlas,
-  moireCurtain, truchet, circlePacking, patternMaker, cellularMosaic, pebbleGarden, pixelDrift, cellularAutomata,
-  aperiodicTiles, rosetteTiles,
+  moireCurtain, truchet, circlePacking, patternMaker, cellularMosaic, pebbleGarden, pixelDrift, cellularAutomata, ribbonGrid,
+  tilePattern, aperiodicTiles, rosetteTiles,
   textSequence, dataChart, technicalLayout, signalFlow, controlPanel, doubleTake,
   linear, radial, spiral, mirror, kaleidoscope, duplicator, followPath, packShape, seamlessTile,
   lineModifier, fill, recolor, lineFilter, distress, imageOverlay,

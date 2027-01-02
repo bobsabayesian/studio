@@ -1,6 +1,6 @@
 /** Changes to hand-drawn shapes. Each returns a new shape and leaves the old one alone. */
 import { cubicAt, fitCurves, type Cubic } from '../geo/fitcurve';
-import { lengthOf, translate, type XY } from '../geo/paths';
+import { translate, type XY } from '../geo/paths';
 import { boxOf, moved, type Knot, type PathShape, type Shape } from './shapes';
 
 const add = (a: XY, b: XY): XY => [a[0] + b[0], a[1] + b[1]], sub = (a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]], mul = (a: XY, k: number): XY => [a[0] * k, a[1] * k], len = (a: XY) => Math.hypot(a[0], a[1]), mix = (a: XY, b: XY, t: number): XY => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -138,4 +138,3 @@ export function distribute(shapes: Shape[], way: 'across' | 'down'): Shape[] {
   let at = list[0]!.a;
   return list.flatMap((l) => { const by = at - l.a; at += l.b - l.a + gap; return l.u.map((s) => moved(s, way === 'across' ? translate(by, 0) : translate(0, by))); });
 }
-export const longEnough = (pts: XY[], least: number) => lengthOf(pts) >= least;
