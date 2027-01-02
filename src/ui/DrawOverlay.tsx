@@ -1,7 +1,7 @@
 import { subOf, toPath, boxOf, type PathShape, type Shape } from '../draw/shapes';
 import { linesOf } from '../draw/shapes';
 import { drawn, type XY } from '../geo/paths';
-import { grips, knotsChosen, onPage } from './drawing';
+import { drawingLayer, grips, knotsChosen, onPage } from './drawing';
 import { useDoc, usePage, useSelected, useStudio } from './store';
 import type { View } from './view';
 
@@ -18,11 +18,15 @@ export function DrawOverlay({ view: v, size }: { view: View; size: { w: number; 
     const sub = subOf(p);
     return `M${f(sub.start)}${sub.segs.map((g) => (g.length === 1 ? `L${f(g[0])}` : `C${g.map(f).join(' ')}`)).join('')}${sub.closed ? 'Z' : ''}`;
   };
-  const shapes = layer?.kind === 'drawing' && !layer.hidden ? onPage({ ...layer, shapes: layer.shapes.filter((q) => s.chosen.includes(q.id)) }) : [], box = s.tool === 'select' ? boxOf(shapes) : null;
+  // a hidden drawing that other layers use is not on the page, so it is shown here
+  const mine = drawingLayer(), ghost = mine?.hidden ? onPage(mine) : [];
+  const shapes = mine && layer?.kind === 'drawing' ? onPage({ ...layer, shapes: layer.shapes.filter((q) => s.chosen.includes(q.id)) }) : [], box = s.tool === 'select' ? boxOf(shapes) : null;
   const { draft, hover, mark, band } = s, color = pens.find((p) => p.id === draft?.pen)?.color, last = draft?.kind === 'path' && s.tool === 'pen' ? draft.knots[draft.knots.length - 1] : undefined;
   const paths = s.tool === 'points' ? shapes.flatMap((q) => toPath(q) ?? []) : [];
   return (
     <g className="drawing">
+      {ghost.map((q) => <path key={q.id} className="unplotted" d={d(q)} />)}
+      {s.doomed && <path className="doomed" d={d(s.doomed)} />}
       {shapes.map((q) => <path key={q.id} className="picked" d={d(q)} />)}
       {draft && <path className="draft" d={d(draft)} style={{ stroke: color }} />}
       {last && hover && <path className="next" d={last.out ? `M${f(last.at)}Q${f([last.at[0] + last.out[0], last.at[1] + last.out[1]])} ${f(hover)}` : `M${f(last.at)}L${f(hover)}`} />}

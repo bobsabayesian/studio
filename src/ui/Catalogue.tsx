@@ -35,7 +35,7 @@ export function Catalogue({ onClose, onImport }: { onClose: () => void; onImport
   return (
     <Dialog title="Add a layer" onClose={onClose} wide>
       <div className="find"><Icon name="search" /><input ref={field} type="search" placeholder="Search tools" aria-label="Search tools" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && query && found[0]) { e.preventDefault(); pick(found[0]); } }} />
-        <button onClick={() => { onClose(); onImport(); }}>Import SVG…</button></div>
+        <button onClick={() => { onClose(); onImport(); }}>Import SVG or photo…</button></div>
       <div className="chips" role="group" aria-label="Category">{['All', 'Favourites', ...CATEGORIES].map((c) => <button key={c} aria-pressed={!query && group === c} onClick={() => { setQuery(''); setGroup(c); }}>{c}</button>)}</div>
       <div className="cards">
         {sections.map(([name, what, tools]) => tools.length > 0 && <section key={name}><h3>{name} <small>{what}</small></h3><ul>{tools.map(card)}</ul></section>)}

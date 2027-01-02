@@ -1,7 +1,7 @@
 /** Changes to a list of layers with folders in it. Each returns a new list and leaves the old one alone, so undo can keep it. */
 import type { Param } from '../tools/contract';
 import { toolById } from '../tools/registry';
-import type { Shape } from '../draw/shapes';
+import type { Shape, Tie } from '../draw/shapes';
 import { newId, type Layer } from './types';
 
 /** The layer with each of its tool's settings passed through `f`, which is told what kind of setting it is. */
@@ -20,7 +20,7 @@ export function usedLayers(l: Layer): string[] {
 export function layersBefore(layers: Layer[], id: string): Layer[] {
   const out: Layer[] = [];
   const walk = (list: Layer[]): boolean => list.some((l) => { if (l.id === id || (l.kind === 'folder' && walk(l.children))) return true; out.push(l); return false; });
-  return walk(layers) ? out : [];
+  return walk(layers) ? out.filter((l) => l.kind !== 'reference') : [];
 }
 
 export function findLayer(layers: Layer[], id: string): Layer | undefined {
@@ -74,7 +74,18 @@ export function copyLayer(l: Layer): Layer {
 /** Shapes with ids of their own. Those grouped or joined are so among themselves, and not with the ones they came from. */
 export function copyShapes(shapes: Shape[]): Shape[] {
   const ids = new Map<string, string>(), fresh = (k: string) => ids.get(k) ?? (ids.set(k, newId()), ids.get(k)!);
-  return shapes.map((s) => ({ ...s, id: newId(), ...(s.group ? { group: fresh(`g${s.group}`) } : {}), ...(s.join ? { join: fresh(`j${s.join}`) } : {}) }));
+  const made = new Map(shapes.map((s) => [s.id, newId()])), tie = (t: Tie | undefined) => (t && made.has(t.shape) ? { ...t, shape: made.get(t.shape)! } : undefined);
+  return shapes.map((s) => {
+    const c = { ...s, id: made.get(s.id)!, ...(s.group ? { group: fresh(`g${s.group}`) } : {}), ...(s.join ? { join: fresh(`j${s.join}`) } : {}) };
+    if (c.kind !== 'dimension') return c;
+    // a copy measures the copies, or, without them, just what it did
+    const { tieA, tieB, ...rest } = c, a = tie(tieA), b = tie(tieB);
+    return { ...rest, ...(a ? { tieA: a } : {}), ...(b ? { tieB: b } : {}) };
+  });
+}
+/** Without the photos that are only there to be drawn over. */
+export function withoutReferences(layers: Layer[]): Layer[] {
+  return layers.filter((l) => l.kind !== 'reference').map((l) => (l.kind === 'folder' ? { ...l, children: withoutReferences(l.children) } : l));
 }
 export function allLayers(layers: Layer[]): Layer[] {
   return layers.flatMap((l) => (l.kind === 'folder' ? [l, ...allLayers(l.children)] : [l]));

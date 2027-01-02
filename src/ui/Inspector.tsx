@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MAX_PAGE_MM, MIN_PAGE_MM, newId, PAPERS, type ArtLayer, type Doc, type DrawingLayer, type GeneratorLayer, type Layer, type Pen, type Placement } from '../doc/types';
+import { MAX_PAGE_MM, MIN_PAGE_MM, newId, PAPERS, type ArtLayer, type Doc, type DrawingLayer, type GeneratorLayer, type Layer, type Pen, type Placement, type ReferenceLayer } from '../doc/types';
 import { COMMON_PENS, fetchStorePens, LOGIN, widthsOf, type StoreAnswer } from '../project/pens';
 import { mapParams } from '../doc/tree';
 import { cleanValues } from '../tools/contract';
@@ -7,7 +7,7 @@ import { toolById } from '../tools/registry';
 import { DrawingPanel, NibSettings } from './DrawingPanel';
 import { NumberField, PairField, ParamField, PenSelect, Row } from './Fields';
 import { Icon } from './Icon';
-import { change, changeLayer, changePage, setParam, setUnits, useDoc, usePage, useSelected, useStudio } from './store';
+import { change, changeLayer, changePage, knifeToDrawing, setParam, setUnits, turnIntoDrawing, useDoc, usePage, useSelected, useStudio } from './store';
 
 export function Inspector() {
   const layer = useSelected(), doc = useDoc(), error = useStudio((s) => (layer ? s.drawing?.errors[layer.id] : undefined));
@@ -36,7 +36,11 @@ export function Inspector() {
         );
       })()}
       {layer.kind === 'art' && <ArtSettings layer={layer} />}
+      {layer.kind === 'reference' && <ReferenceSettings layer={layer} />}
       {(layer.kind === 'generator' || layer.kind === 'art' || layer.kind === 'drawing') && <PlaceSettings layer={layer} />}
+      {layer.kind !== 'drawing' && layer.kind !== 'reference' && <div className="group"><div className="buttons">
+        {layer.kind === 'modifier' && layer.tool === 'knife' && !layer.params.cutter && <button onClick={() => knifeToDrawing(layer.id)} title="Makes the cut a path with curve handles">Edit the cut as a drawing</button>}
+        <button onClick={() => void turnIntoDrawing(layer.id)} title="Makes an editable copy of what it draws now, and hides it">Turn into drawing</button></div></div>}
     </section>
   );
 }
@@ -53,6 +57,25 @@ function PlaceSettings({ layer }: { layer: GeneratorLayer | ArtLayer | DrawingLa
       <NumberField p={{ label: 'Turn', min: -180, max: 180, step: 1, unit: '°' }} value={p.turn} onChange={(turn) => put({ turn }, 'turn')} />
       <NumberField p={{ label: 'Scale', min: 5, max: 1000, step: 1, unit: '%' }} value={+(p.scale * 100).toFixed(2)} onChange={(v) => put({ scale: v / 100 }, 'scale')} />
     </div>
+  );
+}
+
+function ReferenceSettings({ layer }: { layer: ReferenceLayer }) {
+  const art = useStudio((s) => s.arts[layer.artId]), p = layer.place, off = !!layer.locked, set = (v: Partial<ReferenceLayer>, key: string | null = null) => changeLayer<ReferenceLayer>(layer.id, (l) => ({ ...l, ...v }), key);
+  return (
+    <>
+      <p className="about">A photo to draw over. It stays in the editor and in your workspace, and is left out of every file you export.</p>
+      {!art?.photo && <p className="error" role="alert">The photo is missing. Import it again.</p>}
+      <div className="group">
+        <NumberField p={{ label: 'Opacity', min: 5, max: 100, step: 1, unit: '%' }} value={Math.round(layer.opacity * 100)} onChange={(v) => set({ opacity: v / 100 }, 'opacity')} />
+        <label className="check"><input type="checkbox" checked={off} onChange={(e) => changeLayer<ReferenceLayer>(layer.id, ({ locked: _, ...l }) => (e.target.checked ? { ...l, locked: true } : l))} />Lock its place</label>
+      </div>
+      {!off && <div className="group"><h3>Place</h3>
+        <PairField label="Position" value={[p.x, p.y]} onChange={([x, y]) => set({ place: { ...p, x, y } }, 'xy')} />
+        {art && <NumberField p={{ label: 'Width', min: 5, max: 2000, step: 1, unit: 'mm' }} value={art.widthMm * p.scale} onChange={(w) => set({ place: { ...p, scale: w / art.widthMm } }, 'size')} />}
+        <NumberField p={{ label: 'Turn', min: -180, max: 180, step: 1, unit: '°' }} value={p.turn} onChange={(turn) => set({ place: { ...p, turn } }, 'turn')} />
+      </div>}
+    </>
   );
 }
 

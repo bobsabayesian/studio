@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { XY } from '../geo/paths';
+import type { Layer, ReferenceLayer } from '../doc/types';
 import { cleanValues } from '../tools/contract';
 import { toolById } from '../tools/registry';
 import { doubleClick, drawingLayer, pointerCancel, pointerDown, pointerMove, pointerUp, type Point } from './drawing';
@@ -8,7 +9,7 @@ import { Icon } from './Icon';
 import { parts } from './keys';
 import { paint, toPaths } from './paint';
 import { Grid, Rulers } from './Rulers';
-import { addPoint, changeLayer, engine, seal, setParam, useDoc, usePage, useSelected, useStudio } from './store';
+import { addPoint, changeLayer, engine, pressCell, seal, setParam, useDoc, usePage, useSelected, useStudio } from './store';
 import { Toolbar } from './Toolbar';
 import { useView, type View } from './view';
 
@@ -86,9 +87,12 @@ export function Canvas() {
         touches.current.delete(e.pointerId); drag.current = null;
         if (!click || !adding) return;
         const r = desk.current!.getBoundingClientRect(), mm = (n: number) => Math.round(n * 100) / 100;
-        addPoint(adding.layer, adding.name, [mm((e.clientX - r.left - v.x) / v.zoom - W / 2), mm((e.clientY - r.top - v.y) / v.zoom - H / 2)]);
+        const spot: XY = [mm((e.clientX - r.left - v.x) / v.zoom - W / 2), mm((e.clientY - r.top - v.y) / v.zoom - H / 2)];
+        if (!pressCell(adding.layer, adding.name, spot)) addPoint(adding.layer, adding.name, spot);
       }} onPointerCancel={(e) => { touches.current.delete(e.pointerId); drag.current = null; if (held.current === e.pointerId) { held.current = null; pointerCancel(); } }} onPointerLeave={() => { if (useStudio.getState().hover) useStudio.setState({ hover: null, mark: null }); }}>
-      <div className="sheet" style={{ left: v.x, top: v.y, width: W * v.zoom, height: H * v.zoom, background: page.paper }} />
+      <div className="sheet" style={{ left: v.x, top: v.y, width: W * v.zoom, height: H * v.zoom, background: page.paper }}>
+        {shown(page.layers).map((l) => <Photo key={l.id} layer={l} zoom={v.zoom} w={W} h={H} />)}
+      </div>
       <canvas ref={canvas} style={{ width: size.w, height: size.h }} />
       <svg className="overlay" width={size.w} height={size.h} aria-hidden="true">
         {m > 0 && <rect className="margin" x={v.x + m * v.zoom} y={v.y + m * v.zoom} width={Math.max(0, W - 2 * m) * v.zoom} height={Math.max(0, H - 2 * m) * v.zoom} />}
@@ -109,6 +113,15 @@ export function Canvas() {
   );
 }
 
+const shown = (layers: Layer[]): ReferenceLayer[] => layers.flatMap((l) => (l.hidden ? [] : l.kind === 'reference' ? [l] : l.kind === 'folder' ? shown(l.children) : []));
+/** A photo to draw over, on the paper and under every line. */
+function Photo({ layer: { artId, place: p, opacity }, zoom, w, h }: { layer: ReferenceLayer; zoom: number; w: number; h: number }) {
+  const art = useStudio((s) => s.arts[artId]);
+  if (!art?.photo) return null;
+  const wide = art.widthMm * p.scale * zoom, high = art.heightMm * p.scale * zoom;
+  return <img className="under-photo" alt="" draggable={false} src={`data:${art.photo.type};base64,${art.photo.data}`} style={{ width: wide, height: high, left: (w / 2 + p.x) * zoom - wide / 2, top: (h / 2 + p.y) * zoom - high / 2, opacity, transform: `rotate(${p.turn}deg)` }} />;
+}
+
 /** Says so when a drawing takes a while, and lets it be given up. */
 function Working() {
   const since = useStudio((s) => s.busySince), [slow, setSlow] = useState(false);
@@ -118,7 +131,7 @@ function Working() {
 
 /** What can be dragged for the chosen layer: where it sits, and any points among its settings. */
 function Handles({ view: v }: { view: View }) {
-  const spot = useStudio((s) => s.spot), layer = useSelected(), page = usePage(), pens = useDoc().pens, box = useStudio((s) => (layer ? s.drawing?.bounds[layer.id] : undefined));
+  const spot = useStudio((s) => s.spot), layer = useSelected(), page = usePage(), pens = useDoc().pens, box = useStudio((s) => (layer ? s.drawing?.bounds[layer.id] : undefined)), adding = useStudio((s) => s.adding);
   if (!layer || layer.kind === 'folder' || layer.hidden) return null;
   const c: XY = [page.widthMm / 2, page.heightMm / 2], at = ([x, y]: XY): XY => [v.x + (c[0] + x) * v.zoom, v.y + (c[1] + y) * v.zoom];
   const tool = 'tool' in layer ? toolById(layer.tool) : undefined, values = tool && 'params' in layer ? cleanValues(tool.params, layer.params, pens) : undefined;
@@ -130,7 +143,8 @@ function Handles({ view: v }: { view: View }) {
       {guide?.line && <polyline className="guide" points={guide.line.map((q) => at(q).join()).join(' ')} />}
       {guide?.box && (() => { const { at: o, w, h } = guide.box, [x, y] = at([o[0] - w / 2, o[1] - h / 2]); return <rect className="guide" x={x} y={y} width={w * v.zoom} height={h * v.zoom} />; })()}
       {guide?.axes?.map((a, i) => { const [x, y] = at(a.at), k = (a.deg * Math.PI) / 180; return <line key={i} className="guide" x1={x - far * Math.cos(k)} y1={y - far * Math.sin(k)} x2={x + far * Math.cos(k)} y2={y + far * Math.sin(k)} />; })}
-      {layer.kind !== 'modifier' && <Handle at={at([layer.place.x, layer.place.y])} title="Drag to move" move onMove={(dx, dy, [x, y]) => changeLayer<typeof layer>(layer.id, (l) => ({ ...l, place: { ...l.place, x: x + dx / v.zoom, y: y + dy / v.zoom } }), 'xy')} from={[layer.place.x, layer.place.y]} />}
+      {/* out of the way while the drawing itself is being clicked */}
+      {layer.kind !== 'modifier' && !layer.locked && adding?.layer !== layer.id && <Handle at={at([layer.place.x, layer.place.y])} title="Drag to move" move onMove={(dx, dy, [x, y]) => changeLayer<typeof layer>(layer.id, (l) => ({ ...l, place: { ...l.place, x: x + dx / v.zoom, y: y + dy / v.zoom } }), 'xy')} from={[layer.place.x, layer.place.y]} />}
       {tool && values && Object.entries(tool.params).flatMap(([k, p]) => { if (p.type !== 'point' || (p.when && !p.when(values))) return []; const q = (values as Record<string, unknown>)[k] as XY; return [<Handle key={k} at={at(q)} title={p.label} from={q} onMove={(dx, dy, [x, y]) => setParam(layer.id, k, [x + dx / v.zoom, y + dy / v.zoom])} />]; })}
       {tool && values && Object.entries(tool.params).flatMap(([k, p]) => {
         if (p.type !== 'points' || (p.when && !p.when(values))) return [];

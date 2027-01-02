@@ -1,7 +1,7 @@
 import type { Arts, Doc } from '../doc/types';
 import type { XY } from '../geo/paths';
 import { Core } from './core';
-import type { Drawing, Request, Response } from './protocol';
+import type { Drawing, Request, Response, Turned } from './protocol';
 
 /** A drawing under way this long is asked to stop between layers when a newer one is wanted. */
 const PATIENCE_MS = 500;
@@ -28,6 +28,7 @@ export class Engine {
   private arts: Arts = {};
   private waiting: (() => void)[] = [];
   private asked = new Map<number, (id: string | null) => void>();
+  private turning = new Map<number, (t: Turned) => void>();
   private asks = 0;
   restarts = 0;
 
@@ -36,7 +37,7 @@ export class Engine {
   private start(): Port { return this.make((r) => this.answer(r)); }
 
   addArt(arts: Arts) {
-    for (const [id, art] of Object.entries(arts)) if (!this.arts[id]) { this.arts[id] = art; this.port.post({ type: 'art', id, art }); }
+    for (const [id, art] of Object.entries(arts)) if (!this.arts[id] && !art.photo) { this.arts[id] = art; this.port.post({ type: 'art', id, art }); }
   }
   draw(doc: Doc) {
     if (!this.running) { this.begin(doc); return; }
@@ -50,6 +51,8 @@ export class Engine {
   cancel() { if (this.running) { this.next = null; this.restart(); } }
   /** The layer whose line is nearest to a place on the page, if one is within `reach` mm. */
   pick(at: XY, reach: number): Promise<string | null> { return new Promise((r) => { this.asked.set(++this.asks, r); this.port.post({ type: 'pick', ask: this.asks, at, reach }); }); }
+  /** What a layer drew last, as shapes that can be edited. */
+  shapes(id: string): Promise<Turned> { return new Promise((r) => { this.turning.set(++this.asks, r); this.port.post({ type: 'shapes', ask: this.asks, id }); }); }
   /** Resolves when nothing is being drawn. */
   settled(): Promise<void> { return this.running ? new Promise((r) => this.waiting.push(r)) : Promise.resolve(); }
 
@@ -64,6 +67,8 @@ export class Engine {
     this.restarts++;
     for (const r of this.asked.values()) r(null);
     this.asked.clear();
+    for (const r of this.turning.values()) r({ error: 'The drawing was stopped. Try again.' });
+    this.turning.clear();
     this.port = this.start();
     for (const [id, art] of Object.entries(this.arts)) this.port.post({ type: 'art', id, art });
     this.finish();
@@ -77,6 +82,7 @@ export class Engine {
   }
   private answer(r: Response) {
     if (r.type === 'picked') { this.asked.get(r.ask)?.(r.id); this.asked.delete(r.ask); return; }
+    if (r.type === 'turned') { this.turning.get(r.ask)?.(r.turned); this.turning.delete(r.ask); return; }
     if (r.job !== this.running?.job) return;
     if (r.type === 'drawn') this.hooks.drawn(r.drawing, this.running.doc);
     else if (r.type === 'failed') this.hooks.failed(r.message);

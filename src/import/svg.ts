@@ -8,6 +8,8 @@ import { IDENTITY, multiply, translate, type Matrix, type XY } from '../geo/path
 
 export interface Imported { art: Art; /** how many of each colour's lines and shapes there are, most first */ colors: { color: string; count: number }[]; notes: string[] }
 export class ImportError extends Error {}
+/** the most a photo to draw over may take, in base64 letters */
+export const MAX_PHOTO = 8_000_000;
 export const MAX_SVG_BYTES = 30 * 1024 * 1024;
 
 const MM: Record<string, number> = { '': 25.4 / 96, px: 25.4 / 96, mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6, q: 0.25 };
@@ -203,5 +205,6 @@ export function cleanArt(raw: unknown): Art | null {
   const shapes = a.shapes.filter((s) => !!s && typeof s.d === 'string' && typeof s.color === 'string' && /^#[0-9a-f]{6}$/.test(s.color)).map((s): ArtShape => ({ d: s.d, color: s.color, fill: s.fill === true, ...(s.evenOdd === true ? { evenOdd: true } : {}) }));
   const p = a.picture, side = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0 && (v as number) <= 2048;
   const picture = p && side(p.w) && side(p.h) && typeof p.data === 'string' && p.data.length === Math.ceil((p.w * p.h) / 3) * 4 && /^[A-Za-z0-9+/]*={0,2}$/.test(p.data) ? { w: p.w, h: p.h, data: p.data } : undefined;
-  return { widthMm: a.widthMm, heightMm: a.heightMm, shapes, ...(picture ? { picture } : {}) };
+  const f = a.photo, type = (['image/jpeg', 'image/png', 'image/webp'] as const).find((t) => t === f?.type), photo = f && type && typeof f.data === 'string' && f.data.length <= MAX_PHOTO && /^[A-Za-z0-9+/]+={0,2}$/.test(f.data) ? { type, data: f.data } : undefined;
+  return { widthMm: a.widthMm, heightMm: a.heightMm, shapes, ...(picture ? { picture } : {}), ...(photo ? { photo } : {}) };
 }

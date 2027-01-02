@@ -115,9 +115,9 @@ function ribbon(q: Path, width: number): Path {
 
 export const fill = modifier({
   id: 'fill', version: 1, name: 'Fill', category: 'Lines', seeded: true,
-  description: 'Shades closed shapes, or the areas between lines, with strokes a pen can draw.', keywords: 'hatch shade solid crosshatch dots concentric fade gradient bucket',
+  description: 'Shades closed shapes, or the areas between lines, with strokes a pen can draw.', keywords: 'hatch shade honeycomb hexagons gyroid infill solid crosshatch dots concentric fade gradient bucket',
   params: {
-    pattern: choice('Pattern', 'lines', [['lines', 'Lines'], ['cross', 'Crosshatch'], ['waves', 'Waves'], ['dots', 'Dots'], ['rings', 'Rings, following the outline']]),
+    pattern: choice('Pattern', 'lines', [['lines', 'Lines'], ['cross', 'Crosshatch'], ['waves', 'Waves'], ['dots', 'Dots'], ['rings', 'Rings, following the outline'], ['honeycomb', 'Honeycomb'], ['gyroid', 'Gyroid']]),
     spacing: mm('Spacing', 1.2, 0.1, 50, 0.05), angle: deg('Angle', 45, -90, 90), vary: deg('Vary the angle', 0, 0, 90, 1, { hint: 'Each shape gets its own, up to this much either way' }),
     find: choice('Fill', 'closed', [['closed', 'Closed shapes'], ['areas', 'Areas between any lines']]),
     rule: choice('Overlapping shapes', 'each', [['each', 'Fill each'], ['odd', 'Leave overlaps empty']], { when: (p) => p.find === 'closed' }),
@@ -159,6 +159,22 @@ export const fill = modifier({
         for (let v = -Math.ceil(reach / p.spacing) * p.spacing; v <= reach; v += p.spacing) {
           const pts = Array.from({ length: n + 1 }, (_, i): XY => { const u = -reach + (2 * reach * i) / n, w = v + p.spacing * 0.8 * Math.sin((2 * Math.PI * u) / length); return [mx + u * c - w * s, my + u * s + w * c]; });
           made.push(...clipPath(line(pts), r).map((q) => ({ ...q, pts: simplifyXY(q.pts, 0.01) })));
+        }
+      } else if (p.pattern === 'honeycomb' || p.pattern === 'gyroid') {
+        const r = region(polys, true), a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, reach = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) / 2 + 2 * p.spacing;
+        const add = (pts: XY[]) => made.push(...clipPath(line(pts.map(([u, v]): XY => [mx + u * c - v * s, my + u * s + v * c])), r));
+        if (p.pattern === 'honeycomb') {
+          // zigzag rows, and the short sides that join each to the next
+          const w = p.spacing, e = w / Math.sqrt(3), n = Math.ceil(reach / (w / 2)), m = Math.ceil(reach / (1.5 * e)), odd = (k: number) => ((k % 2) + 2) % 2 === 1;
+          for (let j = -m; j <= m; j++) {
+            const y = (i: number) => j * 1.5 * e - (odd(i + j) ? 0.5 : 1) * e;
+            add(Array.from({ length: 2 * n + 1 }, (_, k): XY => [((k - n) * w) / 2, y(k - n)]));
+            for (let i = -n; i <= n; i++) if (odd(i + j)) add([[(i * w) / 2, y(i)], [(i * w) / 2, y(i) + e]]);
+          }
+        } else {
+          // a level slice through the surface sin x cos y + sin y cos z + sin z cos x = 0: two wavy lines in every turn of y
+          const unit = p.spacing / Math.PI, z = 0.6, n = Math.ceil((2 * reach) / (unit * Math.PI / 12)), m = Math.ceil(reach / (2 * p.spacing)) + 1;
+          for (let j = -m; j <= m; j++) for (const side of [-1, 1]) add(simplifyXY(Array.from({ length: n + 1 }, (_, k): XY => { const u = -reach + (2 * reach * k) / n, x = u / unit, A = Math.sin(x), B = Math.cos(z); return [u, unit * (Math.atan2(B, A) + side * Math.acos(Math.max(-1, Math.min(1, (-Math.sin(z) * Math.cos(x)) / Math.hypot(A, B)))) + 2 * Math.PI * j)]; }), 0.005));
         }
       } else {
         const rows = hatch(polys, true, p.spacing, angle);
